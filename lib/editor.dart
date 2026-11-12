@@ -23,6 +23,9 @@ class EditorScreen extends StatefulWidget {
   /// Called after a successful pin: dismiss the launcher without ever
   /// showing the default (decorated) main window again.
   final VoidCallback onPinnedDone;
+  /// Called after a successful copy when "close after copy" is enabled.
+  final VoidCallback onCopyDone;
+  final bool copyClosesWindow;
   final void Function(int id, Uint8List png) onPinned;
   final ValueChanged<String> onToast;
 
@@ -32,6 +35,8 @@ class EditorScreen extends StatefulWidget {
     required this.pinPosition,
     required this.onClose,
     required this.onPinnedDone,
+    required this.onCopyDone,
+    required this.copyClosesWindow,
     required this.onPinned,
     required this.onToast,
   });
@@ -232,7 +237,15 @@ class _EditorScreenState extends State<EditorScreen> {
 
   void _copy() => _run((image) async {
         final ok = await ShotActions.copy(image);
-        widget.onToast(ok ? '标注后的图片已复制到剪切板' : '复制失败');
+        if (!ok) {
+          widget.onToast('复制失败');
+          return;
+        }
+        if (widget.copyClosesWindow) {
+          widget.onCopyDone();
+        } else {
+          widget.onToast('标注后的图片已复制到剪切板');
+        }
       });
 
   void _pin() => _run((image) async {

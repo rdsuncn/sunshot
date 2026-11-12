@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 
+import 'hotkey_recorder.dart';
+import 'hotkeys.dart';
+import 'settings.dart';
+
 const Color _accent = Color(0xFF2563EB);
 
 class HomeScreen extends StatelessWidget {
   final bool nativeReady;
-  final bool clipboardFullResolution;
-  final ValueChanged<bool> onClipboardFullResolutionChanged;
+  final AppSettings settings;
+  final ValueChanged<AppSettings> onSettingsChanged;
   final ValueChanged<String> onCapture;
   final VoidCallback onHide;
   final VoidCallback onUnpinAll;
@@ -13,12 +17,28 @@ class HomeScreen extends StatelessWidget {
   const HomeScreen({
     super.key,
     required this.nativeReady,
-    required this.clipboardFullResolution,
-    required this.onClipboardFullResolutionChanged,
+    required this.settings,
+    required this.onSettingsChanged,
     required this.onCapture,
     required this.onHide,
     required this.onUnpinAll,
   });
+
+  Future<void> _recordHotkey(BuildContext context, int index) async {
+    final binding = await showHotkeyRecorder(
+      context,
+      title: hotkeyActionNames[index],
+      current: settings.hotkeys[index].label,
+    );
+    if (binding == null) return;
+    _replaceHotkey(index, binding);
+  }
+
+  void _replaceHotkey(int index, HotkeyBinding binding) {
+    final list = List<HotkeyBinding>.of(settings.hotkeys);
+    list[index] = binding;
+    onSettingsChanged(settings.copyWith(hotkeys: list));
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -26,93 +46,19 @@ class HomeScreen extends StatelessWidget {
       backgroundColor: const Color(0xFFF6F8FC),
       body: Column(
         children: [
-          Container(
-            width: double.infinity,
-            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-            decoration: const BoxDecoration(
-              gradient: LinearGradient(
-                colors: [Color(0xFF2563EB), Color(0xFF4F8DF7)],
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 38,
-                      height: 38,
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.18),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(
-                            color: Colors.white.withValues(alpha: 0.5)),
-                      ),
-                      child: const Icon(Icons.crop_free,
-                          color: Colors.white, size: 22),
-                    ),
-                    const SizedBox(width: 12),
-                    const Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('Sunshot',
-                            style: TextStyle(
-                                color: Colors.white,
-                                fontSize: 22,
-                                fontWeight: FontWeight.w800)),
-                        Text('Flutter + Rust · Windows 截图工具',
-                            style: TextStyle(
-                                color: Colors.white70, fontSize: 11)),
-                      ],
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 10, vertical: 5),
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.16),
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        nativeReady ? Icons.check_circle : Icons.error_outline,
-                        size: 13,
-                        color: nativeReady ? Colors.white : Colors.orangeAccent,
-                      ),
-                      const SizedBox(width: 6),
-                      Text(
-                        nativeReady ? '托盘常驻中 · 原生引擎已就绪' : '原生动态库加载失败',
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 11),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
+          _buildHeader(),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(18),
               children: [
-                const Text('开始截图',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF334155))),
+                const _SectionTitle('开始截图'),
                 const SizedBox(height: 12),
                 _ActionCard(
                   icon: Icons.crop_free,
                   color: _accent,
                   title: '区域截图',
                   subtitle: '冻结屏幕后自由拖动框选',
-                  hotkey: 'Ctrl + Shift + A',
+                  hotkey: settings.hotkeys[0].label,
                   onTap: () => onCapture('region'),
                 ),
                 const SizedBox(height: 10),
@@ -121,7 +67,7 @@ class HomeScreen extends StatelessWidget {
                   color: const Color(0xFF7C3AED),
                   title: '窗口截图',
                   subtitle: '自动识别鼠标所在窗口边界',
-                  hotkey: 'Ctrl + Shift + W',
+                  hotkey: settings.hotkeys[1].label,
                   onTap: () => onCapture('window'),
                 ),
                 const SizedBox(height: 10),
@@ -130,27 +76,55 @@ class HomeScreen extends StatelessWidget {
                   color: const Color(0xFF0891B2),
                   title: '全屏截图',
                   subtitle: '一次捕获整个虚拟桌面（多显示器）',
-                  hotkey: 'Ctrl + Shift + S',
+                  hotkey: settings.hotkeys[2].label,
                   onTap: () => onCapture('full'),
                 ),
                 const SizedBox(height: 20),
-                const Text('复制设置',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF334155))),
+                const _SectionTitle('常规设置'),
                 const SizedBox(height: 10),
-                Card(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  child: SwitchListTile(
-                    value: clipboardFullResolution,
-                    onChanged: onClipboardFullResolutionChanged,
+                _SettingsCard(children: [
+                  SwitchListTile(
+                    value: settings.startMinimized,
+                    onChanged: (v) => onSettingsChanged(
+                        settings.copyWith(startMinimized: v)),
+                    secondary: const Icon(Icons.minimize,
+                        color: _accent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: const Text('启动时最小化到托盘',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                    subtitle: const Text(
+                      '启动后不弹出主窗口，只在托盘常驻；左键图标可随时打开',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
+                    value: settings.copyClosesWindow,
+                    onChanged: (v) => onSettingsChanged(
+                        settings.copyWith(copyClosesWindow: v)),
+                    secondary: const Icon(Icons.content_paste_go,
+                        color: _accent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: const Text('复制后自动关闭浮层',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                    subtitle: const Text(
+                      '点「复制」或按 Enter 后立即关闭截图窗口并回到托盘',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
+                    value: settings.clipboardFullResolution,
+                    onChanged: (v) => onSettingsChanged(
+                        settings.copyWith(clipboardFullResolution: v)),
                     secondary: const Icon(Icons.high_quality,
                         color: _accent, size: 20),
-                    contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 4),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                     title: const Text('剪贴板保留原始分辨率',
                         style: TextStyle(
                             fontSize: 12, fontWeight: FontWeight.w600)),
@@ -160,19 +134,70 @@ class HomeScreen extends StatelessWidget {
                       style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                     ),
                   ),
-                ),
+                ]),
                 const SizedBox(height: 20),
-                const Text('功能',
-                    style: TextStyle(
-                        fontSize: 13,
-                        fontWeight: FontWeight.w700,
-                        color: Color(0xFF334155))),
+                const _SectionTitle('自定义快捷键'),
                 const SizedBox(height: 10),
-                Card(
-                  elevation: 0,
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12)),
-                  child: const Padding(
+                _SettingsCard(children: [
+                  for (var i = 0; i < hotkeyActionNames.length; i++) ...[
+                    _HotkeyRow(
+                      action: hotkeyActionNames[i],
+                      label: settings.hotkeys[i].label,
+                      enabled: settings.hotkeys[i].enabled,
+                      onRecord: () => _recordHotkey(context, i),
+                      onClear: () =>
+                          _replaceHotkey(i, HotkeyBinding.disabled),
+                    ),
+                    if (i < hotkeyActionNames.length - 1)
+                      const Divider(height: 1, indent: 14, endIndent: 14),
+                  ],
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
+                    value: settings.printScreenHotkey,
+                    onChanged: (v) => onSettingsChanged(
+                        settings.copyWith(printScreenHotkey: v)),
+                    secondary: const Icon(Icons.keyboard,
+                        color: _accent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: const Text('PrintScreen 触发区域截图',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                    subtitle: const Text(
+                      '系统「截图工具」可能已占用该键，占用时会提示',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
+                    child: Row(
+                      children: [
+                        const Expanded(
+                          child: Text(
+                            '点击热键按钮后直接按下组合键，至少带一个 Ctrl / Alt / Shift / Win；'
+                            '设置会立即生效并保存到本机。',
+                            style: TextStyle(
+                                fontSize: 10, color: Color(0xFF94A3B8)),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: () => onSettingsChanged(settings.copyWith(
+                            hotkeys: HotkeyBinding.defaults,
+                            printScreenHotkey: true,
+                          )),
+                          icon: const Icon(Icons.restore, size: 14),
+                          label: const Text('恢复默认',
+                              style: TextStyle(fontSize: 11)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ]),
+                const SizedBox(height: 20),
+                const _SectionTitle('功能'),
+                const SizedBox(height: 10),
+                _SettingsCard(children: const [
+                  Padding(
                     padding: EdgeInsets.all(14),
                     child: Column(
                       children: [
@@ -190,35 +215,195 @@ class HomeScreen extends StatelessWidget {
                       ],
                     ),
                   ),
+                ]),
+              ],
+            ),
+          ),
+          _buildFooter(),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildHeader() {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF2563EB), Color(0xFF4F8DF7)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(10),
+                  border:
+                      Border.all(color: Colors.white.withValues(alpha: 0.5)),
+                ),
+                child:
+                    const Icon(Icons.crop_free, color: Colors.white, size: 22),
+              ),
+              const SizedBox(width: 12),
+              const Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Sunshot',
+                      style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 22,
+                          fontWeight: FontWeight.w800)),
+                  Text('Flutter + Rust · Windows 截图工具',
+                      style: TextStyle(color: Colors.white70, fontSize: 11)),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.16),
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  nativeReady ? Icons.check_circle : Icons.error_outline,
+                  size: 13,
+                  color: nativeReady ? Colors.white : Colors.orangeAccent,
+                ),
+                const SizedBox(width: 6),
+                Text(
+                  nativeReady ? '托盘常驻中 · 原生引擎已就绪' : '原生动态库加载失败',
+                  style: const TextStyle(color: Colors.white, fontSize: 11),
                 ),
               ],
             ),
           ),
-          Container(
-            padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-            decoration: const BoxDecoration(
-              color: Colors.white,
-              border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFooter() {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
+      decoration: const BoxDecoration(
+        color: Colors.white,
+        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: OutlinedButton.icon(
+              onPressed: onUnpinAll,
+              icon: const Icon(Icons.layers_clear, size: 16),
+              label: const Text('关闭全部置顶'),
             ),
-            child: Row(
-              children: [
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: onUnpinAll,
-                    icon: const Icon(Icons.layers_clear, size: 16),
-                    label: const Text('关闭全部置顶'),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: onHide,
-                    icon: const Icon(Icons.keyboard_arrow_down, size: 16),
-                    label: const Text('隐藏到托盘'),
-                  ),
-                ),
-              ],
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: FilledButton.icon(
+              onPressed: onHide,
+              icon: const Icon(Icons.keyboard_arrow_down, size: 16),
+              label: const Text('隐藏到托盘'),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _SectionTitle extends StatelessWidget {
+  final String text;
+  const _SectionTitle(this.text);
+
+  @override
+  Widget build(BuildContext context) => Text(
+        text,
+        style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF334155)),
+      );
+}
+
+class _SettingsCard extends StatelessWidget {
+  final List<Widget> children;
+  const _SettingsCard({required this.children});
+
+  @override
+  Widget build(BuildContext context) => Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: children,
+        ),
+      );
+}
+
+class _HotkeyRow extends StatelessWidget {
+  final String action;
+  final String label;
+  final bool enabled;
+  final VoidCallback onRecord;
+  final VoidCallback onClear;
+
+  const _HotkeyRow({
+    required this.action,
+    required this.label,
+    required this.enabled,
+    required this.onRecord,
+    required this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Row(
+        children: [
+          const Icon(Icons.keyboard_command_key, color: _accent, size: 18),
+          const SizedBox(width: 10),
+          SizedBox(
+            width: 76,
+            child: Text(action,
+                style: const TextStyle(
+                    fontSize: 12, fontWeight: FontWeight.w600)),
+          ),
+          const Spacer(),
+          OutlinedButton(
+            onPressed: onRecord,
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              textStyle: const TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  fontFeatures: [FontFeature.tabularFigures()]),
+            ),
+            child: Text(label),
+          ),
+          const SizedBox(width: 4),
+          IconButton(
+            tooltip: '清除该快捷键',
+            onPressed: enabled ? onClear : null,
+            icon: const Icon(Icons.close, size: 16),
+            visualDensity: VisualDensity.compact,
           ),
         ],
       ),

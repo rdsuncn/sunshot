@@ -5,7 +5,7 @@
 //!   * every always-on-top image window created by `pinwin`.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use std::sync::Once;
 
 use windows_sys::Win32::Foundation::POINT;
@@ -14,23 +14,21 @@ use windows_sys::Win32::Graphics::Gdi::{
     ReleaseDC, BI_RGB, BITMAPINFO, BITMAPINFOHEADER, DIB_RGB_COLORS,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    RegisterHotKey, MOD_CONTROL, MOD_SHIFT, VK_SNAPSHOT,
-};
 use windows_sys::Win32::UI::Shell::{
     Shell_NotifyIconW, NIF_ICON, NIF_INFO, NIF_MESSAGE, NIF_TIP, NIIF_INFO, NIM_ADD,
     NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DispatchMessageW,
-    GetCursorPos, GetMessageW, LoadCursorW, PostQuitMessage, RegisterClassExW, SetForegroundWindow,
-    SetTimer, TrackPopupMenu, TranslateMessage, CS_HREDRAW, HWND_MESSAGE, IDC_ARROW, MF_SEPARATOR,
-    MF_STRING, MSG, SW_HIDE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP, WM_COMMAND, WM_DESTROY,
-    WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER, WNDCLASSEXW,
+    GetCursorPos, GetMessageW, LoadCursorW, PostMessageW, PostQuitMessage, RegisterClassExW,
+    SetForegroundWindow, SetTimer, TrackPopupMenu, TranslateMessage, CS_HREDRAW, HWND_MESSAGE,
+    IDC_ARROW, MF_SEPARATOR, MF_STRING, MSG, SW_HIDE, TPM_RETURNCMD, TPM_RIGHTBUTTON, WM_APP,
+    WM_COMMAND, WM_DESTROY, WM_HOTKEY, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WM_TIMER,
+    WNDCLASSEXW,
 };
 
 use crate::util::wide;
-use crate::{pinwin, push_event, windowctl};
+use crate::{hotkeys, pinwin, push_event, windowctl};
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const TRAY_ICON_ID: u32 = 1;
@@ -45,6 +43,46 @@ const CMD_QUIT: usize = 105;
 
 static START_ONCE: Once = Once::new();
 static TIMER_TICKS: AtomicU32 = AtomicU32::new(0);
+static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+
+pub fn tray_hwnd() -> isize {
+    TRAY_HWND.load(Ordering::Relaxed)
+}
+
+/// Schedules hotkey re-registration on the tray thread (the only thread whose
+/// message queue owns the hotkeys). Safe to call from any Dart/FFI thread.
+pub fn post_hotkey_apply() {
+    let hwnd = tray_hwnd();
+    if hwnd != 0 {
+        unsafe {
+            PostMessageW(hwnd, hotkeys::APPLY_MESSAGE, 0, 0);
+        }
+    }
+}
+
+/// Shows a notification balloon. Used for feedback after the capture overlay
+/// closes itself (there is no visible window left to show a Flutter toast).
+pub fn show_balloon(title: &str, text: &str) -> i32 {
+    let hwnd = tray_hwnd();
+    if hwnd == 0 {
+        return 0;
+    }
+    unsafe {
+        let mut nid: NOTIFYICONDATAW = std::mem::zeroed();
+        nid.cbSize = std::mem::size_of::<NOTIFYICONDATAW>() as u32;
+        nid.hWnd = hwnd;
+        nid.uID = TRAY_ICON_ID;
+        nid.uFlags = NIF_INFO;
+        nid.dwInfoFlags = NIIF_INFO;
+        let t = wide(title);
+        let n = t.len().min(nid.szInfoTitle.len());
+        nid.szInfoTitle[..n].copy_from_slice(&t[..n]);
+        let s = wide(text);
+        let n = s.len().min(nid.szInfo.len());
+        nid.szInfo[..n].copy_from_slice(&s[..n]);
+        Shell_NotifyIconW(NIM_MODIFY, &nid)
+    }
+}
 
 pub fn start() -> i32 {
     START_ONCE.call_once(|| {
@@ -135,19 +173,21 @@ fn emit_capture(mode: &str) {
 fn show_tray_menu(hwnd: isize) {
     unsafe {
         let menu = CreatePopupMenu();
-        let items: [(u32, usize, &str); 9] = [
-            (MF_STRING, CMD_REGION, "区域截图\tCtrl+Shift+A"),
-            (MF_STRING, CMD_WINDOW, "窗口截图\tCtrl+Shift+W"),
-            (MF_STRING, CMD_FULL, "全屏截图\tCtrl+Shift+S"),
-            (MF_SEPARATOR, 0, ""),
-            (MF_STRING, CMD_SHOW, "显示主界面"),
-            (MF_STRING, CMD_UNPIN_ALL, "关闭全部置顶图片"),
-            (MF_SEPARATOR, 0, ""),
-            (MF_STRING, CMD_QUIT, "退出 Sunshot"),
-            (MF_SEPARATOR, 0, ""),
+        // Labels carry the user's customised shortcuts, so the tray menu and
+        // the settings page never disagree about what a hotkey does.
+        let items: [(u32, usize, String); 9] = [
+            (MF_STRING, CMD_REGION, hotkeys::menu_label(0)),
+            (MF_STRING, CMD_WINDOW, hotkeys::menu_label(1)),
+            (MF_STRING, CMD_FULL, hotkeys::menu_label(2)),
+            (MF_SEPARATOR, 0, String::new()),
+            (MF_STRING, CMD_SHOW, "显示主界面".to_string()),
+            (MF_STRING, CMD_UNPIN_ALL, "关闭全部置顶图片".to_string()),
+            (MF_SEPARATOR, 0, String::new()),
+            (MF_STRING, CMD_QUIT, "退出 Sunshot".to_string()),
+            (MF_SEPARATOR, 0, String::new()),
         ];
         for (flags, cmd, label) in items {
-            let text = wide(label);
+            let text = wide(&label);
             AppendMenuW(menu, flags, cmd, text.as_ptr());
         }
         let mut pt: POINT = std::mem::zeroed();
@@ -216,6 +256,11 @@ unsafe extern "system" fn tray_proc(
             handle_command((wparam & 0xffff) as i32);
             return 0;
         }
+        hotkeys::APPLY_MESSAGE => {
+            // RegisterHotKey(NULL, ...) is bound to this thread's queue.
+            hotkeys::apply();
+            return 0;
+        }
         WM_TIMER => {
             if wparam == TIMER_ID {
                 pinwin::drain_commands();
@@ -235,6 +280,7 @@ unsafe extern "system" fn tray_proc(
             nid.hWnd = hwnd;
             nid.uID = TRAY_ICON_ID;
             Shell_NotifyIconW(NIM_DELETE, &nid);
+            TRAY_HWND.store(0, Ordering::Relaxed);
             PostQuitMessage(0);
             return 0;
         }
@@ -280,6 +326,7 @@ fn native_loop() {
         if hwnd == 0 {
             return;
         }
+        TRAY_HWND.store(hwnd, Ordering::Relaxed);
         // A hidden normal window is more reliable than a message-only window
         // for SetForegroundWindow before TrackPopupMenu.
         let _ = SW_HIDE;
@@ -292,24 +339,24 @@ fn native_loop() {
         nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
         nid.uCallbackMessage = TRAY_CALLBACK;
         nid.hIcon = icon;
-        let tip = wide("Sunshot 截图 · Ctrl+Shift+A");
+        let tip = wide("Sunshot 截图 · 右键打开菜单");
         nid.szTip[..tip.len().min(128)].copy_from_slice(&tip[..tip.len().min(128)]);
         Shell_NotifyIconW(NIM_ADD, &nid);
 
         // Startup balloon so a user who closed the window can still find us.
-        let info = wide("已在托盘常驻：Ctrl+Shift+A 区域截图，Ctrl+Shift+W 窗口截图");
-        let info_title = wide("Sunshot");
-        nid.uFlags = NIF_INFO;
-        nid.dwInfoFlags = NIIF_INFO;
-        nid.szInfo[..info.len().min(256)].copy_from_slice(&info[..info.len().min(256)]);
-        nid.szInfoTitle[..info_title.len().min(64)]
-            .copy_from_slice(&info_title[..info_title.len().min(64)]);
-        Shell_NotifyIconW(NIM_MODIFY, &nid);
+        // It reflects the currently configured region-capture shortcut.
+        let region = hotkeys::short_label(0);
+        let startup_hint = if region.is_empty() || region == "未设置" {
+            "已在托盘常驻：右键图标可打开主界面与设置".to_string()
+        } else {
+            format!("已在托盘常驻：{region} 区域截图，右键图标可打开设置")
+        };
+        show_balloon("Sunshot", &startup_hint);
 
-        RegisterHotKey(0, 1, MOD_CONTROL | MOD_SHIFT, b'A' as u32);
-        RegisterHotKey(0, 2, MOD_CONTROL | MOD_SHIFT, b'W' as u32);
-        RegisterHotKey(0, 3, MOD_CONTROL | MOD_SHIFT, b'S' as u32);
-        RegisterHotKey(0, 4, 0, VK_SNAPSHOT as u32);
+        // Applies whatever snapshot Dart pushed before the tray window existed.
+        // This must run on this thread: RegisterHotKey(NULL, ...) binds the
+        // hotkey to the calling thread's message queue.
+        hotkeys::apply();
 
         SetTimer(hwnd, TIMER_ID, 50, None);
 

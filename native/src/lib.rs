@@ -6,13 +6,14 @@
 
 mod capture;
 mod clipboard;
+mod hotkeys;
 mod pinwin;
 mod tray;
 mod util;
 mod windowctl;
 
 use std::collections::VecDeque;
-use std::ffi::{c_char, CString};
+use std::ffi::{c_char, CStr, CString};
 use std::sync::{Mutex, OnceLock};
 
 /// A captured RGBA8888 image handed out to Dart.
@@ -268,4 +269,82 @@ pub extern "C" fn sunshot_show_normal() -> i32 {
 #[no_mangle]
 pub extern "C" fn sunshot_activate() -> i32 {
     windowctl::activate()
+}
+
+fn normalized_mods(value: i32) -> u32 {
+    (value.max(0) as u32) & 0x0F
+}
+
+fn normalized_vk(value: i32) -> u32 {
+    if (1..=0xFF).contains(&value) {
+        value as u32
+    } else {
+        0 // disabled
+    }
+}
+
+/// Three tab-separated labels (UTF-8) shown in the tray menu, e.g.
+/// `"Ctrl + Shift + A\tCtrl + Shift + W\tCtrl + Shift + S"`.
+fn parse_hotkey_labels(ptr: *const c_char) -> [String; 3] {
+    let raw = if ptr.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+    };
+    let mut parts = raw.split('\t');
+    std::array::from_fn(|_| parts.next().unwrap_or("").trim().to_string())
+}
+
+/// Replaces the global hotkeys at runtime. `*_mods` are Win32 MOD_* bits
+/// (Alt=1, Ctrl=2, Shift=4, Win=8); `*_vk` are virtual-key codes, 0 disables
+/// that action. `printscreen` keeps the extra PrtSc -> region shortcut.
+///
+/// Registration itself is deferred to the tray thread via a posted message.
+/// Failures (e.g. a shortcut owned by another app) are reported as
+/// `{"type":"hotkey_failed", ...}` events.
+#[no_mangle]
+pub extern "C" fn sunshot_set_hotkeys(
+    region_mods: i32,
+    region_vk: i32,
+    window_mods: i32,
+    window_vk: i32,
+    full_mods: i32,
+    full_vk: i32,
+    printscreen: i32,
+    labels: *const c_char,
+) -> i32 {
+    let mut keys = [hotkeys::RawHotkey::off(); hotkeys::SLOT_COUNT];
+    keys[0] = hotkeys::RawHotkey {
+        mods: normalized_mods(region_mods),
+        vk: normalized_vk(region_vk),
+    };
+    keys[1] = hotkeys::RawHotkey {
+        mods: normalized_mods(window_mods),
+        vk: normalized_vk(window_vk),
+    };
+    keys[2] = hotkeys::RawHotkey {
+        mods: normalized_mods(full_mods),
+        vk: normalized_vk(full_vk),
+    };
+    keys[3] = if printscreen != 0 {
+        hotkeys::RawHotkey {
+            mods: 0,
+            vk: 0x2C, // VK_SNAPSHOT
+        }
+    } else {
+        hotkeys::RawHotkey::off()
+    };
+    hotkeys::configure(keys, parse_hotkey_labels(labels));
+    1
+}
+
+/// Shows a tray notification balloon. Used to confirm a copy after the
+/// capture overlay has already closed itself.
+#[no_mangle]
+pub extern "C" fn sunshot_notify(text: *const c_char) -> i32 {
+    if text.is_null() {
+        return 0;
+    }
+    let message = unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned();
+    tray::show_balloon("Sunshot", &message)
 }

@@ -17,6 +17,10 @@ class SelectionScreen extends StatefulWidget {
   /// Called after a successful pin: dismiss the launcher without ever
   /// showing the default (decorated) main window again.
   final VoidCallback onPinnedDone;
+  /// Called after a successful copy when "close after copy" is enabled. The
+  /// overlay dismisses itself and returns straight to the tray.
+  final VoidCallback onCopyDone;
+  final bool copyClosesWindow;
   final void Function(ui.Image cropped, Rect area) onEdit;
   final void Function(int id, Uint8List png) onPinned;
   /// Reports the overlay's real logical/physical pixel ratio. Exported images
@@ -33,6 +37,8 @@ class SelectionScreen extends StatefulWidget {
     required this.mode,
     required this.onClose,
     required this.onPinnedDone,
+    required this.onCopyDone,
+    required this.copyClosesWindow,
     required this.onEdit,
     required this.onPinned,
     required this.onScaleChanged,
@@ -178,7 +184,17 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   void _copy() => _run((image) async {
         final ok = await ShotActions.copy(image);
-        widget.onToast(ok ? '已复制图片到剪切板' : '复制失败');
+        if (!ok) {
+          widget.onToast('复制失败');
+          return;
+        }
+        if (widget.copyClosesWindow) {
+          // The overlay is gone a moment later; app.dart shows a tray balloon
+          // instead of an invisible in-window toast.
+          widget.onCopyDone();
+        } else {
+          widget.onToast('已复制图片到剪切板');
+        }
       });
 
   void _pin() => _run((image) async {
@@ -327,9 +343,11 @@ class _SelectionScreenState extends State<SelectionScreen> {
             }),
           ),
           const SizedBox(width: 12),
-          const Text(
-            'Esc 取消 · 拖动选择区域',
-            style: TextStyle(color: Colors.white60, fontSize: 12),
+          Text(
+            widget.copyClosesWindow
+                ? 'Esc 取消 · 拖动选择区域 · Enter 复制并关闭'
+                : 'Esc 取消 · 拖动选择区域 · Enter 复制',
+            style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
         ],
       ),

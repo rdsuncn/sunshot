@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
 
+import 'hotkeys.dart';
+
 /// Mirrors `RawImage` in native/src/lib.rs.
 final class RawImage extends Struct {
   external Pointer<Uint8> data;
@@ -46,6 +48,9 @@ typedef _UnpinAllN = Void Function();
 typedef _SetPinsVisibleN = Void Function(Int32);
 typedef _OverlayN = Int32 Function(Int32, Int32, Int32, Int32, Int32);
 typedef _SimpleN = Int32 Function();
+typedef _SetHotkeysN = Int32 Function(
+    Int32, Int32, Int32, Int32, Int32, Int32, Int32, Pointer<Uint8>);
+typedef _NotifyN = Int32 Function(Pointer<Uint8>);
 
 // Dart-facing signatures.
 typedef _InitD = int Function();
@@ -64,6 +69,9 @@ typedef _UnpinAllD = void Function();
 typedef _SetPinsVisibleD = void Function(int);
 typedef _OverlayD = int Function(int, int, int, int, int);
 typedef _SimpleD = int Function();
+typedef _SetHotkeysD = int Function(
+    int, int, int, int, int, int, int, Pointer<Uint8>);
+typedef _NotifyD = int Function(Pointer<Uint8>);
 
 class NativeApi {
   NativeApi._();
@@ -90,6 +98,8 @@ class NativeApi {
   static late final int Function() _hideWindow;
   static late final int Function() _showNormal;
   static late final int Function() _activate;
+  static late final _SetHotkeysD _setHotkeys;
+  static late final _NotifyD _notify;
 
   static bool _ready = false;
   static bool get ready => _ready;
@@ -141,6 +151,18 @@ class NativeApi {
     _showNormal =
         _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_show_normal');
     _activate = _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_activate');
+    // A tray-resident old process may still hold a DLL without the hotkey /
+    // notification exports. Keep startup working with no-op fallbacks.
+    try {
+      _setHotkeys = _lib.lookupFunction<_SetHotkeysN, _SetHotkeysD>(
+          'sunshot_set_hotkeys');
+      _notify = _lib.lookupFunction<_NotifyN, _NotifyD>('sunshot_notify');
+    } catch (_) {
+      _setHotkeys = (int a, int b, int c, int d, int e, int f, int g,
+          Pointer<Uint8> labels) =>
+          0;
+      _notify = (Pointer<Uint8> text) => 0;
+    }
     _init();
     _ready = true;
     return true;
@@ -269,4 +291,39 @@ class NativeApi {
   static void hideWindow() => _hideWindow();
   static void showNormal() => _showNormal();
   static void activate() => _activate();
+
+  /// Pushes the user's global shortcuts to the native tray thread. The tray
+  /// menu labels are rebuilt from the same strings so both stay in sync.
+  /// Returns false with an older DLL that lacks the export.
+  static bool setHotkeys(List<HotkeyBinding> bindings,
+      {required bool printScreen}) {
+    if (!_ready || bindings.length < 3) return false;
+    final labels = bindings
+        .take(3)
+        .map((h) => h.label.replaceAll('\t', ' '))
+        .join('\t')
+        .toNativeUtf8();
+    final result = _setHotkeys(
+      bindings[0].mods,
+      bindings[0].vk,
+      bindings[1].mods,
+      bindings[1].vk,
+      bindings[2].mods,
+      bindings[2].vk,
+      printScreen ? 1 : 0,
+      labels.cast<Uint8>(),
+    );
+    malloc.free(labels);
+    return result != 0;
+  }
+
+  /// Tray balloon. Used after an action that dismisses the capture overlay,
+  /// when there is no visible Flutter window left to host a toast.
+  static bool notify(String message) {
+    if (!_ready) return false;
+    final text = message.toNativeUtf8();
+    final result = _notify(text.cast<Uint8>());
+    malloc.free(text);
+    return result != 0;
+  }
 }
