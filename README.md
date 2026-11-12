@@ -1,0 +1,171 @@
+# Sunshot · Windows 截图工具（Flutter + Rust）
+
+一款常驻系统托盘的 Windows 截图软件。界面由 Flutter 编写，所有 Windows 原生能力（抓屏、窗口枚举、剪贴板位图、托盘、全局热键、置顶悬浮窗、窗口样式控制）由 Rust `cdylib` 通过**纯 C ABI + `dart:ffi`** 提供，不依赖 `flutter_rust_bridge` 之类的代码生成器，也没有任何第三方窗口/托盘插件。
+
+---
+
+## 功能
+
+| 能力 | 说明 |
+| --- | --- |
+| 区域截图 | 先冻结整个虚拟桌面，再拖动自由框选；支持多显示器、负坐标副屏 |
+| 窗口截图 | 基于 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 枚举可见窗口，鼠标悬停自动高亮并点击选中 |
+| 全屏截图 | 一次捕获整个虚拟桌面 |
+| 复制到剪贴板 | **保留原始物理像素**，一次写入 `CF_DIB` / `CF_DIBV5` / `CF_BITMAP` 与注册格式 `PNG` / `image/png`，并声明实际 DPI，粘贴到微信 / Word / 浏览器不糊 |
+| 复制画质设置 | 启动面板提供「剪贴板保留原始分辨率」开关（默认开）；遇到忽略 DPI 信息、把图片显示得过大的旧应用可一键切回「按屏幕尺寸复制」 |
+| 桌面置顶图片 | Rust 创建 `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW` 独立悬浮窗，浮在桌面所有普通窗口之上；整块图片任意位置按住即可自由拖动（含跨显示器 / 负坐标副屏），滚轮缩放、右键菜单（复制 / 保存 / 切换置顶 / 关闭） |
+| 标注 | 文字、矩形线框、直线、箭头、画笔；颜色 / 粗细 / 撤销重做 / 移动 / 删除 |
+| 保存 PNG | 输出到 `%USERPROFILE%\Pictures\Sunshot\Sunshot_yyyyMMdd_HHmmss.png` |
+| DPI 缩放适配 | 200% 缩放下框选 400×300（逻辑像素）：**保存的 PNG** 仍是 400×300，不会变成 800×600；**剪贴板**保留 800×600 全分辨率并标注 192 DPI；置顶悬浮窗保持物理像素 1:1 覆盖选区且画面清晰 |
+| 托盘常驻 | 托盘图标 + 右键菜单；关闭主窗口只隐藏不退出 |
+
+### 快捷键
+
+| 热键 | 动作 |
+| --- | --- |
+| `Ctrl + Shift + A` / `PrintScreen` | 区域截图 |
+| `Ctrl + Shift + W` | 窗口截图 |
+| `Ctrl + Shift + S` | 全屏截图 |
+| `Esc` | 取消截图 / 关闭标注编辑器 / 关闭当前置顶图片（焦点在该图片上时） |
+| `Enter` | 在选区确认后复制 |
+
+托盘左键 = 显示主界面；托盘右键 = 菜单（三种截图 / 显示主界面 / 关闭全部置顶 / 退出）。
+
+---
+
+## 架构
+
+```
+┌──────────────────────── Flutter (Dart) ─────────────────────────┐
+│ main.dart → app.dart（状态机：home / selecting / editing）        │
+│   home.dart        启动面板、复制画质开关、热键说明                │
+│   selection.dart   冻结画面 + 选区 painter + 悬浮工具条             │
+│   editor.dart      标注编辑（CustomPainter / 手势 / 撤销栈）        │
+│   annotations.dart 标注数据模型 + 绘制                             │
+│   shot_actions.dart 裁切 / 合成 / 编码 / 复制 / 置顶 / 保存        │
+│   png_dpi.dart     纯 Dart：给 PNG 注入 pHYs DPI 元数据            │
+│   native.dart      dart:ffi 绑定（RawImage 结构体、JSON 事件轮询）   │
+└───────────────────────────┬─────────────────────────────────────┘
+                            │ 纯 C ABI（sunshot_native.dll）
+┌───────────────────────────▼─────────────────────────────────────┐
+│ Rust / native (crate-type = cdylib, windows-sys 0.48)             │
+│   capture.rs    BitBlt(CAPTUREBLT) → RGBA8888；窗口枚举           │
+│   clipboard.rs  CF_DIB / CF_DIBV5 / CF_BITMAP + PNG，带 DPI 元数据 │
+│   windowctl.rs  Flutter HWND：无边框 / 全屏虚拟屏 / 置顶 / 隐藏    │
+│   tray.rs       托盘图标、右键菜单、全局热键、原生消息循环          │
+│   pinwin.rs     UpdateLayeredWindow 置顶图片窗（命令队列跨线程）    │
+│   lib.rs        事件队列 + 19 个 #[no_mangle] 导出                  │
+└───────────────────────────┬─────────────────────────────────────┘
+                            │
+┌───────────────────────────▼─────────────────────────────────────┐
+│ C++ runner（flutter create 生成的 windows/runner）                 │
+│   main.cpp      标题设为 "Sunshot"（Rust 用 FindWindowW 定位 HWND）│
+│   win32_window.cpp  拦截 WM_CLOSE → 隐藏到托盘而非退出             │
+│   CMakeLists    ALL target 每次构建同步 Rust DLL + install 规则      │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+**关键设计**
+
+- **冻结屏幕而非透明穿透**：截图前先隐藏自己的窗口，Rust 抓取整块虚拟桌面，Flutter 用一张不透明全屏窗口显示「冻结帧」，在其上做遮罩与框选。避免 DWM 透明 / 鼠标穿透 / 分层窗口的兼容性地狱，且天然支持多屏不同 DPI（所有坐标用物理像素，UI 端按 `画布尺寸 / 图像尺寸` 换算）。
+- **抓屏与显示全程保留物理像素**：runner manifest 声明 `PerMonitorV2`，Rust 的 `GetSystemMetrics` / `BitBlt` 工作在**物理像素**，而 Flutter 选区浮层按**逻辑像素**布局。`sunshot_screen_info()` 用 `GetDeviceCaps(LOGPIXELSX)` 报告 `dpr`；Dart 以 `PlatformDispatcher.devicePixelRatio` 为初值、再由 `SelectionScreen` 用实际「画布宽 / 虚拟屏物理宽」校正，得到 `ShotActions.outputScale = 1/dpr`。冻结画面、标注画布、置顶悬浮窗始终保留完整物理像素，屏幕显示 1:1 且清晰。实测 3840×2160 @200%：置顶窗口物理 734×550 正好 1:1 覆盖对应选区。
+- **「文件尺寸」与「剪贴板画质」分开处理**：**保存的 PNG**（以及置顶图右键「保存为 PNG」用的缓存 PNG）在导出边界经 `_outputImage()` 高质量缩到逻辑尺寸，满足「图片 size 保持住」——全屏保存为 1920×1080，区域截图为 367×275，选区角标显示的也是这个尺寸。**剪贴板不再降采样**：早期版本把复制也走这条缩放链路，200% 屏上等于先把小字抹掉一半再交给接收方放大，粘贴后画质严重下降。现在工具栏复制、编辑器复制与置顶图右键「复制」都直接送出原始物理像素。
+- **剪贴板一次写入五种格式 + DPI 元数据**（`clipboard.rs::copy_image`）：
+  1. `CF_DIB`（40 字节头，32bpp `BI_RGB`，bottom-up BGRA）与 `CF_DIBV5`（124 字节头，显式 `LCS_sRGB` 色彩空间），两者的 `biXPelsPerMeter` / `biYPelsPerMeter` 都写成 `96 * dpr / 0.0254`（200% → 7559 px/m = 192 DPI），让读取 DPI 的应用按选区的物理大小显示，而不是把高分辨率图放大到 2 倍。
+  2. 注册格式 `PNG` 与 `image/png`：Dart 把 `ui.Image.toByteData(png)` 的无损字节交给 `png_dpi.dart` 注入 `pHYs` 块（同样的 DPI），再原样放进剪贴板。Chrome / 微信 / 企业微信 / QQ 等优先取这个格式，像素零损失。
+  3. `CF_BITMAP`：由同一份 DIB 字节 `CreateDIBitmap` 生成，保留给只认 DDB 的老应用。
+  所有格式在**一次** `OpenClipboard` / `EmptyClipboard` 事务里写入（分两次调用会互相清空），每个 HGLOBAL 独立分配，避免系统接管后重复释放。32bpp `BI_RGB` 的第 4 字节是保留位而非 alpha，强制写 255，避免部分应用把整张图当透明。
+- **两条复制路径共享一个开关**：`sunshot_set_clipboard_full_resolution()` 写入 Rust 全局标志，Dart 工具栏复制与原生置顶窗右键菜单同时遵守。默认开启＝全分辨率＋DPI 元数据；关闭＝缩到逻辑尺寸并按 96 DPI 标注，用于完全忽略 DPI 信息、粘贴后图片偏大的旧应用。旧 DLL 缺少新导出时 `NativeApi.init()` 会降级到 `sunshot_copy_rgba`，不会因符号查找失败而崩溃。
+- **单一原生消息循环**：托盘窗口、全局热键、所有置顶图片窗口都由同一个后台线程创建并泵消息。Dart 通过 `sunshot_pin_rgba` 把创建请求放进命令队列，由该线程的 50ms 定时器取出执行（否则窗口会因创建线程没有消息循环而失去响应）。
+- **置顶窗口是真正独立的桌面窗口**：`UpdateLayeredWindow` 只负责绘制表面，必须再 `ShowWindow` 才会出现；窗口过程处理 `WM_NCHITTEST` 直接返回 `HTCLIENT`，绕开分层窗口按 alpha 逐像素命中测试的规则，因此透明像素也能作为拖拽把手。建窗时**无条件** `ShowWindow(SW_SHOWNOACTIVATE)`（置顶发生在屏幕冻结之后，新窗口不可能被拍进那张截图；条件显示曾被 `CAPTURE_HIDDEN` 的队列时序坑成不可见窗口）。拖动用 `SetCapture` + `SetWindowPos(SWP_NOZORDER)` 保持置顶层级。
+- **四重保险，强制排在所有窗口之上**：
+  1. 建窗带 `WS_EX_TOPMOST`，`assert_topmost()` 写回样式位并 `SetWindowPos(HWND_TOPMOST)` 推到 topmost 带**最顶端**；`ShowWindow` 之后再声明一次。
+  2. `WM_WINDOWPOSCHANGED` 事件驱动自愈：发现 `hwndInsertAfter != HWND_TOPMOST` 且未带 `SWP_NOZORDER`，立即重新声明（自身的提升传 `-1`，不会递归）。
+  3. 后台定时器每 **100ms** 兜底重新声明；不再因 `DRAG` 状态卡住而永久停摆。
+  4. Dart 在隐藏浮层 / 主窗口后同步调用 `sunshot_raise_pins()`，并在 320ms 后再调一次 —— 隐藏全屏浮层会改变前台窗口，Windows 恰在此时重排 Z 序。
+  同时 **隐藏主窗口时会撤销它的 `WS_EX_TOPMOST`**（`hide_and_demote`）：一个隐藏但仍属 topmost 组的全屏窗口会在重排时被重新插到图片之上。实测置顶图片稳定排在 Z 序 topmost 组前列；强行 `SetWindowPos(HWND_BOTTOM)` 压到最底后立刻检查，`WindowFromPoint` 仍命中图片。
+- **窗口定位按进程隔离**：`util.rs::flutter_hwnd()` 遍历同类同名窗口、用 `GetWindowThreadProcessId` 只接受本进程的 HWND，杜绝多实例互相操控主窗口。
+- **截图时不把自己拍进去**：进入截图流程先 `sunshot_set_pins_visible(0)` 隐藏全部置顶图片，冻结屏幕后退出浮层再恢复。
+- **退出浮层不还原默认窗口**：`sunshot_overlay_mode(0, ...)` 只做 `ShowWindow(SW_HIDE)` + 撤销 topmost 样式位，恢复带标题栏的原始样式推迟到 `sunshot_show_normal()` / `sunshot_activate()`。因此点击「置顶」后桌面上只会出现图片，不会闪出默认主窗口。
+- **事件轮询代替 FFI 回调**：Rust 把托盘 / 热键事件压进 `Mutex<VecDeque<String>>`，Dart 每 60ms 调 `sunshot_poll_event()` 取 JSON。
+- **零第三方 Dart 插件**：只用 `package:ffi` 做原生内存分配。
+
+---
+
+## 环境要求
+
+- Windows 10/11 x64
+- Flutter 3.29+（Dart 3.7+），已启用 Windows 桌面支持
+- Rust 1.70+（`cargo` 在 PATH 中）
+- Visual Studio 2019 / 2022 / 2026，安装 **「使用 C++ 的桌面开发」** 工作负载（MSVC + Windows 10/11 SDK + CMake + Ninja）
+
+## 构建
+
+### 方式 A：标准命令（推荐在只装了 VS2019 / VS2022 的机器）
+
+```bat
+flutter pub get
+flutter build windows --release
+```
+
+产物：`build\windows\x64\runner\Release\sunshot.exe`
+
+CMake 用 `add_custom_target(... ALL)` 在**每次构建**都执行 `cargo build --release --manifest-path native/Cargo.toml`，把 `sunshot_native.dll` 暂存后由 install 规则拷到 exe 同目录（另保留链接后的 POST_BUILD 拷贝作双保险）。不能只依赖 POST_BUILD：只改 Rust 源码时 Ninja 不会重新链接 exe，POST_BUILD 会被跳过，导致交付目录残留旧 DLL。
+
+### 方式 B：通用脚本（本机 / 多版本 VS 共存时）
+
+Flutter 3.29 只认识 VS2019(16.x) 和 VS2022(17.x)。若机器最新实例是 VS2026(18.x)，`flutter build windows` 会错误地回退到 `Visual Studio 16 2019` 生成器并报 "could not find any instance of Visual Studio"。此时用：
+
+```bat
+set FLUTTER_ROOT=D:\05.Library\flutter3.29
+tools\build-windows.bat
+```
+
+脚本会：用 `vswhere` 找真正带 VC 工具集的 VS → 手工设置 MSVC/SDK 的 `PATH`/`INCLUDE`/`LIB`（不依赖 `vcvars64.bat` / 注册表）→ `flutter assemble` 生成 AOT 与引擎产物 → 用 Ninja 配置并编译 → install。
+
+产物：`build\windows\manual\runner\sunshot.exe`
+
+> ⚠️ 链接前必须确保没有正在运行的 `sunshot.exe`（托盘常驻的旧实例会锁住 exe / DLL，导致 `LNK1104`）。先在托盘菜单点「退出」再构建。
+
+> 运行目录里必须同时存在 `sunshot.exe`、`sunshot_native.dll`、`flutter_windows.dll`、`icudtl.dat` 和 `data\`（`data\app.so`、`data\flutter_assets\`）。整目录拷贝即可绿色分发。
+
+### 单独编译 Rust
+
+```bat
+cd native
+cargo build --release
+```
+
+> 若 `~/.cargo/config` 配了第三方镜像、导致 `cargo build` 长时间卡在「更新索引」，可临时指定一个干净的 `CARGO_HOME`（`registry` 目录用 junction 指回原缓存）并加 `--offline`。本项目只依赖 `windows-sys 0.48`，离线缓存通常已足够。
+
+### 回归验证
+
+```bat
+dart tools\verify_png_dpi.dart
+python tools\verify_clipboard.py
+```
+
+前者验证 `pHYs` 注入不改动任何像素、CRC 正确；后者直接加载交付 DLL，实测剪贴板五种格式、全分辨率尺寸、DPI 元数据与像素逐字节一致（**会覆盖当前剪贴板内容为测试图案**）。
+
+---
+
+## 使用
+
+1. 启动 `sunshot.exe`，出现紧凑的启动面板，托盘同时出现图标并有气泡提示。关闭面板即隐藏到托盘，进程继续常驻。
+   > ⚠️ 重新编译 / 覆盖 DLL 后必须**在托盘菜单点「退出」彻底结束旧进程**，再启动新 exe。托盘常驻的旧进程一直加载着旧 DLL，且会与新实例争抢主窗口，造成置顶层级、浮层显示等诡异现象。
+2. 按 `Ctrl+Shift+A` 或点面板 / 托盘菜单开始截图，屏幕会被「冻结」并变暗。
+3. 拖动框选，或切到「窗口选取」后把鼠标移到目标窗口上点击；工具栏出现在选区下方。
+4. 直接点 **复制 / 置顶 / 保存**，或点 **标注** 进入编辑器添加文字、线框、箭头等，再执行动作。选区角标显示的是**保存 PNG 的尺寸**（逻辑像素）；复制到剪贴板会保留全部物理像素并附带 DPI 信息，因此粘贴后文字更清晰。
+5. 若某个应用不读 DPI 信息、粘贴后图片明显偏大，在启动面板关掉「剪贴板保留原始分辨率」，即恢复为按屏幕尺寸复制。该开关对工具栏复制和置顶图片右键复制同时生效。
+6. 点 **置顶** 后选区浮层立即关闭，桌面上只留下图片这一个独立窗口：主窗口直接隐藏到托盘，**不会恢复成带标题栏的默认窗口**。此时图片就在所有普通窗口之上：**在图片任意位置按住左键即可自由拖动**，可拖到任意显示器；滚轮缩放、`Esc` / 双击关闭、右键菜单（复制、保存 PNG、切换置顶、放大/缩小、恢复原始尺寸、关闭）。
+7. 再次截图时，所有置顶图片会先临时隐藏，退出截图浮层后自动恢复；`Esc` 或工具栏「关闭」结束，窗口隐藏回托盘。
+
+## 已知限制
+
+- 仅支持 Windows（Rust 侧全部是 Win32 API）。
+- 抓屏使用 GDI `BitBlt` + `CAPTUREBLT`，能覆盖绝大多数窗口；受硬件保护的内容（部分 DRM 视频、以管理员权限运行的 UWP 安全界面）可能被黑屏——如需覆盖可后续替换为 Windows.Graphics.Capture。
+- `PrintScreen` 热键若被系统「截图工具」占用会注册失败（其余热键不受影响，注册失败会被静默忽略）。
+- 全局热键为固定组合，暂未提供自定义设置界面。
+- **保存的 PNG** 按逻辑像素缩小（这是「尺寸保持住」的取舍）；剪贴板不受影响，始终可选全分辨率。需要保存全分辨率原图时把 `lib/shot_actions.dart` 里 `ShotActions.outputScale` 固定为 `1.0`。
+- 少数完全忽略 DPI 元数据的应用会把全分辨率剪贴板图按 96 DPI 显示（看起来约 2 倍大）；此时用面板上的复制画质开关切换到「屏幕尺寸」模式即可，代价是回到降采样后的清晰度。
+- 置顶图片的右键「保存为 PNG」通过事件队列交给 Dart 写文件，文件落在 `图片\Sunshot`；托盘退出时不会自动清理已置顶窗口之外的缓存数据。

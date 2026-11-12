@@ -1,0 +1,272 @@
+import 'dart:convert';
+import 'dart:ffi';
+import 'dart:typed_data';
+
+import 'package:ffi/ffi.dart';
+
+/// Mirrors `RawImage` in native/src/lib.rs.
+final class RawImage extends Struct {
+  external Pointer<Uint8> data;
+
+  @Uint64()
+  external int len;
+
+  @Int32()
+  external int width;
+
+  @Int32()
+  external int height;
+
+  @Int32()
+  external int ok;
+}
+
+class CapturedBitmap {
+  final Uint8List rgba;
+  final int width;
+  final int height;
+
+  const CapturedBitmap(this.rgba, this.width, this.height);
+}
+
+// Native (C ABI) signatures.
+typedef _InitN = Int32 Function();
+typedef _PtrN = Pointer<Uint8> Function();
+typedef _FreeStrN = Void Function(Pointer<Uint8>);
+typedef _CaptureN = Pointer<RawImage> Function(Int32, Int32, Int32, Int32);
+typedef _FreeImageN = Void Function(Pointer<RawImage>);
+typedef _CopyN = Int32 Function(Pointer<Uint8>, Uint64, Int32, Int32);
+typedef _CopyImageN = Int32 Function(Pointer<Uint8>, Uint64, Int32, Int32,
+    Pointer<Uint8>, Uint64, Double);
+typedef _SetClipboardModeN = Void Function(Int32);
+typedef _PinN = Int32 Function(
+    Pointer<Uint8>, Uint64, Int32, Int32, Int32, Int32, Double);
+typedef _UnpinN = Void Function(Int32);
+typedef _UnpinAllN = Void Function();
+typedef _SetPinsVisibleN = Void Function(Int32);
+typedef _OverlayN = Int32 Function(Int32, Int32, Int32, Int32, Int32);
+typedef _SimpleN = Int32 Function();
+
+// Dart-facing signatures.
+typedef _InitD = int Function();
+typedef _PtrD = Pointer<Uint8> Function();
+typedef _FreeStrD = void Function(Pointer<Uint8>);
+typedef _CaptureD = Pointer<RawImage> Function(int, int, int, int);
+typedef _FreeImageD = void Function(Pointer<RawImage>);
+typedef _CopyD = int Function(Pointer<Uint8>, int, int, int);
+typedef _CopyImageD = int Function(
+    Pointer<Uint8>, int, int, int, Pointer<Uint8>, int, double);
+typedef _SetClipboardModeD = void Function(int);
+typedef _PinD = int Function(
+    Pointer<Uint8>, int, int, int, int, int, double);
+typedef _UnpinD = void Function(int);
+typedef _UnpinAllD = void Function();
+typedef _SetPinsVisibleD = void Function(int);
+typedef _OverlayD = int Function(int, int, int, int, int);
+typedef _SimpleD = int Function();
+
+class NativeApi {
+  NativeApi._();
+
+  static late final DynamicLibrary _lib;
+  static late final int Function() _init;
+  static late final Pointer<Uint8> Function() _pollEvent;
+  static late final void Function(Pointer<Uint8>) _freeString;
+  static late final Pointer<Uint8> Function() _screenInfo;
+  static late final Pointer<Uint8> Function() _enumWindows;
+  static late final Pointer<RawImage> Function(int, int, int, int) _capture;
+  static late final void Function(Pointer<RawImage>) _freeImage;
+  static late final int Function(Pointer<Uint8>, int, int, int) _copyRgba;
+  static late final int Function(
+      Pointer<Uint8>, int, int, int, Pointer<Uint8>, int, double) _copyImage;
+  static late final void Function(int) _setClipboardFullResolution;
+  static late final int Function(
+      Pointer<Uint8>, int, int, int, int, int, double) _pinRgba;
+  static late final void Function(int) _unpin;
+  static late final void Function() _unpinAll;
+  static late final void Function(int) _setPinsVisible;
+  static late final void Function() _raisePins;
+  static late final int Function(int, int, int, int, int) _overlayMode;
+  static late final int Function() _hideWindow;
+  static late final int Function() _showNormal;
+  static late final int Function() _activate;
+
+  static bool _ready = false;
+  static bool get ready => _ready;
+
+  static bool init() {
+    if (_ready) return true;
+    try {
+      _lib = DynamicLibrary.open('sunshot_native.dll');
+    } catch (_) {
+      return false;
+    }
+    _init = _lib.lookupFunction<_InitN, _InitD>('sunshot_init');
+    _pollEvent = _lib.lookupFunction<_PtrN, _PtrD>('sunshot_poll_event');
+    _freeString =
+        _lib.lookupFunction<_FreeStrN, _FreeStrD>('sunshot_free_string');
+    _screenInfo = _lib.lookupFunction<_PtrN, _PtrD>('sunshot_screen_info');
+    _enumWindows = _lib.lookupFunction<_PtrN, _PtrD>('sunshot_enum_windows');
+    _capture = _lib.lookupFunction<_CaptureN, _CaptureD>('sunshot_capture');
+    _freeImage =
+        _lib.lookupFunction<_FreeImageN, _FreeImageD>('sunshot_free_image');
+    _copyRgba = _lib.lookupFunction<_CopyN, _CopyD>('sunshot_copy_rgba');
+    // An older DLL (still loaded by a tray-resident process) lacks the new
+    // exports. Fall back to the legacy raw-pixel writer instead of letting a
+    // failed lookup abort startup.
+    try {
+      _copyImage =
+          _lib.lookupFunction<_CopyImageN, _CopyImageD>('sunshot_copy_image');
+      _setClipboardFullResolution = _lib.lookupFunction<
+          _SetClipboardModeN, _SetClipboardModeD>(
+          'sunshot_set_clipboard_full_resolution');
+    } catch (_) {
+      _copyImage =
+          (rp, len, w, h, pp, plen, dpi) => _copyRgba(rp, len, w, h);
+      _setClipboardFullResolution = (int value) {};
+    }
+    _pinRgba = _lib.lookupFunction<_PinN, _PinD>('sunshot_pin_rgba');
+    _unpin = _lib.lookupFunction<_UnpinN, _UnpinD>('sunshot_unpin');
+    _unpinAll =
+        _lib.lookupFunction<_UnpinAllN, _UnpinAllD>('sunshot_unpin_all');
+    _setPinsVisible = _lib
+        .lookupFunction<_SetPinsVisibleN, _SetPinsVisibleD>(
+            'sunshot_set_pins_visible');
+    _raisePins =
+        _lib.lookupFunction<_UnpinAllN, _UnpinAllD>('sunshot_raise_pins');
+    _overlayMode =
+        _lib.lookupFunction<_OverlayN, _OverlayD>('sunshot_overlay_mode');
+    _hideWindow =
+        _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_hide_window');
+    _showNormal =
+        _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_show_normal');
+    _activate = _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_activate');
+    _init();
+    _ready = true;
+    return true;
+  }
+
+  static String? _takeString(Pointer<Uint8> ptr) {
+    if (ptr.address == 0) return null;
+    final bytes = <int>[];
+    for (var i = 0; i < 1 << 20; i++) {
+      final b = ptr[i];
+      if (b == 0) break;
+      bytes.add(b);
+    }
+    final text = utf8.decode(bytes, allowMalformed: true);
+    _freeString(ptr);
+    return text;
+  }
+
+  /// Pops one native event (JSON) or null.
+  static Map<String, dynamic>? pollEvent() {
+    if (!_ready) return null;
+    final raw = _takeString(_pollEvent());
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      return jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Virtual desktop bounds in physical pixels plus the physical->logical
+  /// DPI factor (`dpr` = 2.0 on a 200% display, 1.0 at 100%).
+  static ({int x, int y, int w, int h, double dpr}) screenInfo() {
+    final raw = _takeString(_screenInfo()) ?? '{}';
+    final m = jsonDecode(raw) as Map<String, dynamic>;
+    return (
+      x: (m['x'] as num?)?.toInt() ?? 0,
+      y: (m['y'] as num?)?.toInt() ?? 0,
+      w: (m['w'] as num?)?.toInt() ?? 1920,
+      h: (m['h'] as num?)?.toInt() ?? 1080,
+      dpr: (m['dpr'] as num?)?.toDouble() ?? 1.0,
+    );
+  }
+
+  static List<Map<String, dynamic>> enumWindows() {
+    final raw = _takeString(_enumWindows()) ?? '[]';
+    try {
+      return (jsonDecode(raw) as List).cast<Map<String, dynamic>>();
+    } catch (_) {
+      return <Map<String, dynamic>>[];
+    }
+  }
+
+  static CapturedBitmap? capture(int x, int y, int w, int h) {
+    final ptr = _capture(x, y, w, h);
+    if (ptr.address == 0) return null;
+    final ref = ptr.ref;
+    if (ref.ok == 0 || ref.data.address == 0 || ref.len == 0) {
+      _freeImage(ptr);
+      return null;
+    }
+    final bytes = Uint8List.fromList(ref.data.asTypedList(ref.len));
+    _freeImage(ptr);
+    return CapturedBitmap(bytes, ref.width, ref.height);
+  }
+
+  /// Legacy raw-pixel clipboard write (96 DPI, no PNG).
+  static bool copyRgba(Uint8List rgba, int width, int height) {
+    final ptr = malloc.allocate<Uint8>(rgba.length);
+    ptr.asTypedList(rgba.length).setAll(0, rgba);
+    final ok = _copyRgba(ptr, rgba.length, width, height);
+    malloc.free(ptr);
+    return ok != 0;
+  }
+
+  /// Full-quality clipboard write. Publishes the raw physical pixels, a
+  /// lossless PNG (with `pHYs` DPI metadata), `CF_DIBV5`, `CF_DIB` and
+  /// `CF_BITMAP` in one transaction. [dpiScale] is 2.0 on a 200% display.
+  static bool copyImage(Uint8List rgba, Uint8List png, int width, int height,
+      double dpiScale) {
+    final rp = malloc.allocate<Uint8>(rgba.length);
+    rp.asTypedList(rgba.length).setAll(0, rgba);
+    final pp = png.isEmpty
+        ? Pointer<Uint8>.fromAddress(0)
+        : malloc.allocate<Uint8>(png.length);
+    if (png.isNotEmpty) {
+      pp.asTypedList(png.length).setAll(0, png);
+    }
+    final ok = _copyImage(
+        rp, rgba.length, width, height, pp, png.length, dpiScale);
+    malloc.free(rp);
+    if (png.isNotEmpty) malloc.free(pp);
+    return ok != 0;
+  }
+
+  /// Applies the clipboard quality mode to both copy paths (Dart toolbar and
+  /// the native pinned-window context menu).
+  static void setClipboardFullResolution(bool value) =>
+      _setClipboardFullResolution(value ? 1 : 0);
+
+  /// Returns the id of the new always-on-top image window, or -1.
+  /// The window itself keeps the full physical-pixel bitmap (1:1 on screen);
+  /// [contentScale] is the DPI factor used for clipboard copies from its menu.
+  static int pinRgba(Uint8List rgba, int width, int height, int x, int y,
+      double contentScale) {
+    final ptr = malloc.allocate<Uint8>(rgba.length);
+    ptr.asTypedList(rgba.length).setAll(0, rgba);
+    final id =
+        _pinRgba(ptr, rgba.length, width, height, x, y, contentScale);
+    malloc.free(ptr);
+    return id;
+  }
+
+  static void unpin(int id) => _unpin(id);
+  static void unpinAll() => _unpinAll();
+
+  /// Hide pinned images while capturing; restore them when the overlay closes.
+  static void setPinsVisible(bool visible) => _setPinsVisible(visible ? 1 : 0);
+
+  /// Synchronously push every pinned image to the top of the topmost band.
+  static void raisePins() => _raisePins();
+
+  static void overlayMode(bool on, int x, int y, int w, int h) =>
+      _overlayMode(on ? 1 : 0, x, y, w, h);
+
+  static void hideWindow() => _hideWindow();
+  static void showNormal() => _showNormal();
+  static void activate() => _activate();
+}
