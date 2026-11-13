@@ -1,9 +1,24 @@
-"""End-to-end checks for the three startup/copy/hotkey behaviours.
+"""End-to-end checks for startup, copy, hotkeys, loupe, inline annotation
+and single-instance behaviour.
 
   * the new C ABI exports exist and can be called safely
   * Sunshot starts hidden in the tray (minimise-on-startup)
   * tray "show main window" still works
   * copying a full-screen capture closes the overlay and returns to the tray
+  * the capture overlay *actually renders* the frozen desktop (screen pixels,
+    not just IsWindowVisible) and stays rendered while the loupe is active
+  * hovering the frozen overlay (pixel loupe) keeps it healthy
+  * annotating stays in the SAME overlay: no second window, Esc finishes the
+    annotation and only a second Esc closes the overlay
+  * a second launch exits immediately and does not create a second tray icon
+
+NOTE on input injection: Flutter's Windows engine consumes pointer-input
+messages. In this automated session SendInput / mouse_event / even a posted
+WM_LBUTTONDOWN produce no Flutter gesture callback at all, while keyboard
+events work perfectly. Toolbar actions are therefore driven through the
+single-key shortcuts (C/A/P/S/R, Enter, Esc) that share the exact same Dart
+callbacks as the buttons. Hover (SetCursorPos) does reach Flutter and is used
+to exercise the loupe.
 
 The real exe is launched with a temporary APPDATA so the user's real
 %APPDATA%/Sunshot/settings.json is never touched (default settings apply).
@@ -69,6 +84,7 @@ LEFTDOWN, LEFTUP = 0x0002, 0x0004
 WM_COMMAND = 0x0111
 CMD_FULL, CMD_SHOW, CMD_QUIT = 102, 103, 105
 KEYUP, VK_ESCAPE, VK_CONTROL, VK_MENU, VK_F9 = 0x0002, 0x1B, 0x11, 0x12, 0x78
+VK_A, VK_RETURN = 0x41, 0x0D
 
 
 def check(ok, message):
@@ -104,12 +120,20 @@ def visible(hwnd):
     return bool(hwnd and u.IsWindowVisible(ctypes.c_void_p(hwnd)))
 
 
-def click(x, y):
-    u.SetCursorPos(x, y)
-    time.sleep(0.18)
-    u.mouse_event(LEFTDOWN, 0, 0, 0, 0)
-    time.sleep(0.10)
-    u.mouse_event(LEFTUP, 0, 0, 0, 0)
+def count_main_windows(pid):
+    """Inline annotation must not spawn a second OS window."""
+    count, after = 0, 0
+    for _ in range(60):
+        hwnd = u.FindWindowExW(None, ctypes.c_void_p(after),
+                               "FLUTTER_RUNNER_WIN32_WINDOW", "Sunshot")
+        if not hwnd:
+            break
+        owner = wintypes.DWORD()
+        u.GetWindowThreadProcessId(ctypes.c_void_p(hwnd), ctypes.byref(owner))
+        if owner.value == pid:
+            count += 1
+        after = hwnd
+    return count
 
 
 def press_combo(virtual_keys):
@@ -129,6 +153,19 @@ def wait_until(predicate, timeout, label):
         time.sleep(0.1)
     print("  timeout waiting for:", label)
     return False
+
+
+def count_tray_windows():
+    count = 0
+    after = 0
+    for _ in range(60):
+        hwnd = u.FindWindowExW(HWND_MESSAGE, ctypes.c_void_p(after),
+                               "SunshotTrayWindow", "Sunshot Tray")
+        if not hwnd:
+            break
+        count += 1
+        after = hwnd
+    return count
 
 
 def clipboard_dib_size():
@@ -151,6 +188,63 @@ def clipboard_dib_size():
         return values[1], abs(values[2]), values[7]
     finally:
         u.CloseClipboard()
+
+
+class _RawImage(ctypes.Structure):
+    """Mirrors RawImage in native/src/lib.rs (pure C ABI)."""
+    _fields_ = [("data", ctypes.POINTER(ctypes.c_ubyte)),
+                ("len", ctypes.c_uint64),
+                ("width", ctypes.c_int),
+                ("height", ctypes.c_int),
+                ("ok", ctypes.c_int)]
+
+
+def screen_nonblack_ratio():
+    """Samples the real screen through the product's own BitBlt capture path.
+
+    The capture overlay paints the frozen desktop under a translucent dim
+    layer, so a large share of sampled pixels stays clearly non-black. A
+    collapsed RenderStack (a stray non-positioned Stack child) yields a 0x0
+    CustomPaint canvas and shows ONLY Scaffold's black background: ~2% or 0%.
+    IsWindowVisible() remains True in that state, so this pixel check is the
+    only thing that catches a blacked-out capture.
+    """
+    lib = ctypes.CDLL(DLL)
+    lib.sunshot_capture.argtypes = [ctypes.c_int] * 4
+    lib.sunshot_capture.restype = ctypes.POINTER(_RawImage)
+    lib.sunshot_free_image.argtypes = [ctypes.POINTER(_RawImage)]
+    x, y = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
+    w, h = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
+    best = 0.0
+    for _ in range(3):
+        p = lib.sunshot_capture(x, y, w, h)
+        if not p:
+            time.sleep(0.2)
+            continue
+        r = p.contents
+        if not r.ok:
+            lib.sunshot_free_image(p)
+            time.sleep(0.2)
+            continue
+        buf = ctypes.string_at(r.data, r.len)
+        lib.sunshot_free_image(p)
+        step = 16
+        nonblack, total = 0, 0
+        for sy in range(0, h, step):
+            base = sy * w * 4
+            for sx in range(0, w, step):
+                o = base + sx * 4
+                if o + 2 >= len(buf):
+                    continue
+                total += 1
+                if max(buf[o], buf[o + 1], buf[o + 2]) > 24:
+                    nonblack += 1
+        if total:
+            best = max(best, nonblack / total)
+        if best > 0.25:
+            break
+        time.sleep(0.25)
+    return best
 
 
 def verify_abi():
@@ -251,24 +345,67 @@ def verify_exe():
               "full-screen selection overlay appears")
         time.sleep(1.2)
 
-        # Toolbar in 'full' mode is pinned to logical (8, 8); the copy button
-        # centre is around (46, 37) logical -> (92, 74) physical at 200% DPI.
-        click(92, 74)
-        time.sleep(1.5)
-        seq_after_click = u.GetClipboardSequenceNumber()
-        print("  clipboard seq: before=%d after_click=%d visible=%s"
-              % (seq_before, seq_after_click, visible(main)))
-        if seq_after_click != seq_before:
-            print("  PASS: toolbar 'copy' button was clicked")
-        else:
-            # On a different DPI / multi-monitor layout the hard-coded point
-            # may miss. Enter goes through the exact same _copy() path.
-            print("  toolbar click missed; using Enter shortcut")
-            u.keybd_event(0x0D, 0, 0, 0)
-            u.keybd_event(0x0D, 0, 0x0002, 0)  # KEYEVENTF_KEYUP
+        # --- frozen overlay really renders ---------------------------------
+        # A visible-but-black overlay is invisible to IsWindowVisible(). Read
+        # back the actual screen pixels: the frozen desktop must be painted.
+        ratio = screen_nonblack_ratio()
+        check(ratio > 0.25,
+              "capture overlay renders the frozen desktop (non-black %.1f%%)"
+              % (ratio * 100.0))
+
+        # --- pixel loupe --------------------------------------------------
+        # The loupe geometry / colour maths is covered by
+        # tools/verify_magnifier.dart; here the hover path must not break the
+        # overlay's layout (a non-positioned Stack child would collapse it).
+        for mx, my in [(520, 520), (560, 560), (600, 600), (640, 620)]:
+            u.SetCursorPos(mx, my)
+            time.sleep(0.12)
+        time.sleep(0.5)
+        check(visible(main),
+              "pixel loupe hover path keeps the capture overlay alive")
+        ratio_hover = screen_nonblack_ratio()
+        check(ratio_hover > 0.25,
+              "loupe does not black out the overlay (non-black %.1f%%)"
+              % (ratio_hover * 100.0))
+
+        # --- inline annotation -------------------------------------------
+        # 'A' is the toolbar shortcut for 标注. The old editor switched to a
+        # full-screen page whose Esc closed the overlay. The inline editor
+        # keeps the SAME overlay alive: its Esc finishes the annotation and
+        # returns to the selection toolbar; only a second Esc closes it.
+        windows_before = count_main_windows(proc.pid)
+        press_combo([VK_A])
+        # A full-screen crop is a 3840x2160 GPU texture allocation; allow the
+        # asynchronous _edit() to finish before probing Escape.
+        time.sleep(4.0)
+        check(visible(main), "annotate keeps the frozen overlay visible")
+        check(windows_before == 1 and count_main_windows(proc.pid) == 1,
+              "inline annotation creates no second window")
+        press_combo([VK_ESCAPE])
+        # Esc burns the annotations into the crop (another full-size GPU
+        # composite) before returning to the toolbar; wait for it to settle.
+        time.sleep(3.0)
+        check(visible(main),
+              "Esc finishes inline annotation without closing the overlay")
+        press_combo([VK_ESCAPE])
+        check(wait_until(lambda: not visible(main), 6.0,
+                         "second Esc closes the overlay"),
+              "second Esc returns the overlay to the tray")
+
+        u.PostMessageW(ctypes.c_void_p(tray), WM_COMMAND, CMD_FULL, 0)
+        check(wait_until(lambda: visible(main), 12.0, "second overlay"),
+              "a fresh capture can start after inline annotation")
+        time.sleep(1.2)
+
+        # Enter / C both invoke the exact same _copy() callback as the 复制
+        # button. Synthetic mouse clicks never reach Flutter's pointer
+        # pipeline in this session (see module docstring), so drive it by key.
+        press_combo([VK_RETURN])
         check(wait_until(lambda: not visible(main), 10.0,
                          "overlay closes after copy"),
               "copy closes the capture window and returns to the tray")
+        print("  clipboard seq: before=%d after=%d" %
+              (seq_before, u.GetClipboardSequenceNumber()), flush=True)
         time.sleep(1.0)
         check(not visible(main), "launcher stays hidden after copy")
 
@@ -294,9 +431,60 @@ def verify_exe():
         shutil.rmtree(tmp_appdata, ignore_errors=True)
 
 
+def verify_single_instance():
+    print("\n--- single instance / one tray icon ---")
+    check(count_tray_windows() == 0,
+          "no tray window left from the previous verification")
+    tmp_appdata = tempfile.mkdtemp(prefix="sunshot-single-")
+    env = dict(os.environ)
+    env["APPDATA"] = tmp_appdata
+    first = subprocess.Popen([EXE], cwd=ROOT, env=env)
+    tray, main = 0, 0
+    try:
+        for _ in range(100):
+            tray = find_tray(first.pid)
+            if tray:
+                break
+            time.sleep(0.1)
+        check(bool(tray), "first instance created the tray window")
+        for _ in range(100):
+            main = find_main(first.pid)
+            if main:
+                break
+            time.sleep(0.1)
+        check(bool(main), "first instance created the Flutter window")
+        time.sleep(2.0)
+        check(not visible(main), "first instance starts hidden")
+        check(count_tray_windows() == 1, "exactly one tray icon before relaunch")
+
+        second = subprocess.Popen([EXE], cwd=ROOT, env=env)
+        try:
+            second.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            second.kill()
+            second.wait(timeout=5)
+        check(second.poll() is not None,
+              "second launch exits immediately (named mutex)")
+        check(count_tray_windows() == 1,
+              "no duplicate tray icon appears on a second launch")
+        check(wait_until(lambda: visible(main), 6.0, "existing instance activated"),
+              "second launch activates the existing instance's launcher")
+        check(first.poll() is None, "first instance stays tray-resident")
+    finally:
+        if tray:
+            u.PostMessageW(ctypes.c_void_p(tray), WM_COMMAND, CMD_QUIT, 0)
+        time.sleep(1.2)
+        if first.poll() is None:
+            first.terminate()
+            print("  (forced terminate)")
+        shutil.rmtree(tmp_appdata, ignore_errors=True)
+
+
 def main():
     verify_abi()
     verify_exe()
+    time.sleep(0.8)
+    verify_single_instance()
     print("\nALL BEHAVIOUR CHECKS PASSED")
 
 

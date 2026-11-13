@@ -34,6 +34,11 @@ const TRAY_CALLBACK: u32 = WM_APP + 1;
 const TRAY_ICON_ID: u32 = 1;
 const TIMER_ID: usize = 1;
 
+/// Sent by a second `sunshot.exe` process (see windows/runner/main.cpp). The
+/// named mutex makes that process exit immediately; this message lets it hand
+/// over to the tray-resident first instance instead of appearing to do nothing.
+pub const SECOND_INSTANCE_MESSAGE: u32 = WM_APP + 3;
+
 const CMD_REGION: usize = 100;
 const CMD_WINDOW: usize = 101;
 const CMD_FULL: usize = 102;
@@ -254,6 +259,15 @@ unsafe extern "system" fn tray_proc(
         }
         WM_COMMAND => {
             handle_command((wparam & 0xffff) as i32);
+            return 0;
+        }
+        SECOND_INSTANCE_MESSAGE => {
+            // A second launch was blocked by the named mutex. Bring the
+            // existing launcher forward so the user sees something happen,
+            // and explain why no second tray icon appeared.
+            windowctl::show_normal();
+            push_event("{\"type\":\"show\"}".to_string());
+            show_balloon("Sunshot", "Sunshot 已在运行，已为你打开主界面");
             return 0;
         }
         hotkeys::APPLY_MESSAGE => {

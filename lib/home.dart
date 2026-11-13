@@ -134,6 +134,24 @@ class HomeScreen extends StatelessWidget {
                       style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
                     ),
                   ),
+                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
+                    value: settings.magnifier,
+                    onChanged: (v) =>
+                        onSettingsChanged(settings.copyWith(magnifier: v)),
+                    secondary: const Icon(Icons.zoom_in,
+                        color: _accent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: const Text('区域截图显示放大镜',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w600)),
+                    subtitle: const Text(
+                      '鼠标移动时放大屏幕像素，十字准星定位，'
+                      '并显示坐标、RGB 色值与选区尺寸',
+                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                    ),
+                  ),
                 ]),
                 const SizedBox(height: 20),
                 const _SectionTitle('自定义快捷键'),
@@ -205,10 +223,13 @@ class HomeScreen extends StatelessWidget {
                             '无损 PNG + DIB 位图，附带 DPI 信息，高清粘贴'),
                         Divider(height: 16),
                         _FeatureRow(Icons.push_pin_outlined, '置顶悬浮',
-                            '原生分层窗口，可拖动 / 滚轮缩放 / 右键菜单'),
+                            '浅蓝边框、单实例托盘，可拖动 / 滚轮缩放 / 右键菜单'),
                         Divider(height: 16),
                         _FeatureRow(Icons.brush, '文字与线框标注',
-                            '文字、矩形、直线、箭头、画笔、撤销重做'),
+                            '直接在选区里标注，不打开新窗口；文字、矩形、箭头、画笔'),
+                        Divider(height: 16),
+                        _FeatureRow(Icons.zoom_in, '像素放大镜',
+                            '跟随鼠标放大屏幕，十字准星与取色信息'),
                         Divider(height: 16),
                         _FeatureRow(Icons.save_outlined, '保存 PNG',
                             '输出到 图片 / Sunshot 目录（逻辑尺寸）'),

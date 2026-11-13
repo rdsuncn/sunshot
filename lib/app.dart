@@ -5,7 +5,6 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'editor.dart';
 import 'home.dart';
 import 'hotkeys.dart';
 import 'models.dart';
@@ -14,7 +13,7 @@ import 'selection.dart';
 import 'settings.dart';
 import 'shot_actions.dart';
 
-enum Phase { home, selecting, editing }
+enum Phase { home, selecting }
 
 class SunshotApp extends StatefulWidget {
   const SunshotApp({super.key});
@@ -36,11 +35,10 @@ class _SunshotAppState extends State<SunshotApp> {
 
   ScreenInfo? _screen;
   ui.Image? _frozen;
+  /// Straight-RGBA pixels of the frozen desktop, handed to the pixel loupe.
+  Uint8List? _pixels;
   List<WindowEntry> _windows = <WindowEntry>[];
   String _mode = 'region';
-
-  ui.Image? _cropped;
-  Rect? _area;
 
   /// PNG bytes for pinned windows, keyed by the native window id.
   final Map<int, Uint8List> _pinPngs = <int, Uint8List>{};
@@ -200,13 +198,7 @@ class _SunshotAppState extends State<SunshotApp> {
     native.NativeApi.showNormal();
     native.NativeApi.setPinsVisible(true);
     native.NativeApi.raisePins();
-    if (mounted) {
-      setState(() {
-        _phase = Phase.home;
-        _cropped = null;
-        _area = null;
-      });
-    }
+    if (mounted) setState(() => _phase = Phase.home);
   }
 
   void _toastMessage(String message) {
@@ -270,10 +262,9 @@ class _SunshotAppState extends State<SunshotApp> {
         _session++;
         _screen = screen;
         _frozen = frozen;
+        _pixels = bmp.rgba;
         _windows = windows;
         _mode = mode;
-        _cropped = null;
-        _area = null;
         _phase = Phase.selecting;
       });
     } catch (e) {
@@ -298,8 +289,7 @@ class _SunshotAppState extends State<SunshotApp> {
     if (mounted) {
       setState(() {
         _phase = Phase.home;
-        _cropped = null;
-        _area = null;
+        _pixels = null;
       });
     }
   }
@@ -333,8 +323,7 @@ class _SunshotAppState extends State<SunshotApp> {
     if (mounted) {
       setState(() {
         _phase = Phase.home;
-        _cropped = null;
-        _area = null;
+        _pixels = null;
       });
     }
   }
@@ -354,8 +343,7 @@ class _SunshotAppState extends State<SunshotApp> {
     if (mounted) {
       setState(() {
         _phase = Phase.home;
-        _cropped = null;
-        _area = null;
+        _pixels = null;
       });
     }
   }
@@ -363,14 +351,6 @@ class _SunshotAppState extends State<SunshotApp> {
   void _onPinned(int id, Uint8List png) {
     _lastPng = png;
     if (id >= 0) _pinPngs[id] = png;
-  }
-
-  void _onEdit(ui.Image cropped, Rect area) {
-    setState(() {
-      _cropped = cropped;
-      _area = area;
-      _phase = Phase.editing;
-    });
   }
 
   @override
@@ -391,26 +371,10 @@ class _SunshotAppState extends State<SunshotApp> {
                 onPinnedDone: _afterPin,
                 onCopyDone: _afterCopy,
                 copyClosesWindow: _settings.copyClosesWindow,
-                onEdit: _onEdit,
+                showMagnifier: _settings.magnifier,
+                pixels: _pixels,
                 onPinned: _onPinned,
                 onScaleChanged: (s) => ShotActions.outputScale = s,
-                onToast: _toastMessage,
-              )
-            : const SizedBox.shrink();
-        break;
-      case Phase.editing:
-        final cropped = _cropped;
-        final area = _area;
-        page = (cropped != null && area != null)
-            ? EditorScreen(
-                key: const ValueKey('editor'),
-                base: cropped,
-                pinPosition: Offset(area.left, area.top),
-                onClose: _closeOverlay,
-                onPinnedDone: _afterPin,
-                onCopyDone: _afterCopy,
-                copyClosesWindow: _settings.copyClosesWindow,
-                onPinned: _onPinned,
                 onToast: _toastMessage,
               )
             : const SizedBox.shrink();

@@ -5,8 +5,48 @@
 #include "flutter_window.h"
 #include "utils.h"
 
+namespace {
+
+// Session-local named mutex: the tray-resident process keeps running after
+// the launcher window is hidden, so a second launch must NOT start another
+// Flutter engine (that would create a duplicate tray icon, duplicate global
+// hotkeys and two competing message loops).
+constexpr wchar_t kSingleInstanceMutex[] = L"Local\\Sunshot.SingleInstance.v1";
+
+// Sent to the first instance's message-only tray window. Must stay in sync
+// with SECOND_INSTANCE_MESSAGE in native/src/tray.rs.
+constexpr UINT kSecondInstanceMessage = WM_APP + 3;
+
+}  // namespace
+
 int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
                       _In_ wchar_t *command_line, _In_ int show_command) {
+  HANDLE instance_mutex =
+      ::CreateMutexW(nullptr, TRUE, kSingleInstanceMutex);
+  const bool already_running = instance_mutex != nullptr &&
+                               ::GetLastError() == ERROR_ALREADY_EXISTS;
+  if (already_running) {
+    // The first instance may still be initialising its tray window; give it a
+    // short window before giving up on handing over the activation request.
+    HWND tray = nullptr;
+    for (int attempt = 0; attempt < 40 && tray == nullptr; ++attempt) {
+      tray = ::FindWindowExW(HWND_MESSAGE, nullptr, L"SunshotTrayWindow",
+                             L"Sunshot Tray");
+      if (tray == nullptr) {
+        ::Sleep(50);
+      }
+    }
+    if (tray != nullptr) {
+      ::PostMessageW(tray, kSecondInstanceMessage, 0, 0);
+    }
+    // We never owned the mutex; closing our handle just drops this reference.
+    if (instance_mutex != nullptr) {
+      ::CloseHandle(instance_mutex);
+    }
+    return EXIT_SUCCESS;
+  }
+  // Deliberately keep instance_mutex open for the whole process lifetime.
+
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
   if (!::AttachConsole(ATTACH_PARENT_PROCESS) && ::IsDebuggerPresent()) {

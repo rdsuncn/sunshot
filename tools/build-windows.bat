@@ -60,25 +60,34 @@ set "LIBPATH=%VCTOOLS%\lib\x64;%SDK%\Lib\%SDKVER%\um\x64"
 set "BUILD=%ROOT%\build\windows\manual"
 pushd "%ROOT%"
 
-echo [1/5] Resolving Dart dependencies...
+echo [1/6] Resolving Dart dependencies...
 "%DART%" "%TOOLS%" --no-version-check --suppress-analytics pub get
 if errorlevel 1 goto :failed
 
-echo [2/5] Assembling Flutter AOT bundle and engine artifacts...
+echo [2/6] Assembling Flutter AOT bundle and engine artifacts...
 "%DART%" "%TOOLS%" --no-version-check --suppress-analytics assemble --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" "-dTreeShakeIcons=true" "-dDartObfuscation=false" release_bundle_windows-x64_assets
 if errorlevel 1 goto :failed
 
-echo [3/5] Configuring CMake (Ninja)...
+echo [3/6] Configuring CMake (Ninja)...
 if exist "%BUILD%\CMakeCache.txt" del /q "%BUILD%\CMakeCache.txt"
 if exist "%BUILD%\CMakeFiles" rmdir /s /q "%BUILD%\CMakeFiles"
 "%CMAKE_EXE%" -S windows -B "%BUILD%" -G Ninja -DCMAKE_BUILD_TYPE=Release -DFLUTTER_TARGET_PLATFORM=windows-x64 -DCMAKE_MAKE_PROGRAM="%NINJA_EXE%" -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
 if errorlevel 1 goto :failed
 
-echo [4/5] Compiling C++ runner + Rust backend...
-"%CMAKE_EXE%" --build "%BUILD%" --target install
+echo [4/6] Compiling C++ runner + Rust backend...
+"%CMAKE_EXE%" --build "%BUILD%"
 if errorlevel 1 goto :failed
 
-echo [5/5] Done.
+echo [5/6] Installing the Flutter AOT bundle next to the exe...
+REM flutter_assemble writes build\windows\app.so, but the Ninja "install"
+REM target can be skipped when only Dart sources changed, leaving a stale
+REM data\app.so in the delivery folder (the exe silently runs old code).
+REM An explicit install is idempotent and guarantees the shipped AOT matches
+REM the sources.
+"%CMAKE_EXE%" --install "%BUILD%" --config Release
+if errorlevel 1 goto :failed
+
+echo [6/6] Done.
 echo        %BUILD%\runner\sunshot.exe
 popd
 endlocal

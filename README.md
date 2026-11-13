@@ -8,18 +8,19 @@
 
 | 能力 | 说明 |
 | --- | --- |
-| 区域截图 | 先冻结整个虚拟桌面，再拖动自由框选；支持多显示器、负坐标副屏 |
+| 区域截图 | 先冻结整个虚拟桌面，再拖动自由框选；支持多显示器、负坐标副屏；鼠标移动时跟随**像素放大镜**（最近邻放大、像素网格、十字准星、坐标 / RGB / HEX / 选区尺寸），可在设置里关闭 |
 | 窗口截图 | 基于 `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)` 枚举可见窗口，鼠标悬停自动高亮并点击选中 |
 | 全屏截图 | 一次捕获整个虚拟桌面 |
 | 复制到剪贴板 | **保留原始物理像素**，一次写入 `CF_DIB` / `CF_DIBV5` / `CF_BITMAP` 与注册格式 `PNG` / `image/png`，并声明实际 DPI，粘贴到微信 / Word / 浏览器不糊 |
 | 复制画质设置 | 启动面板提供「剪贴板保留原始分辨率」开关（默认开）；遇到忽略 DPI 信息、把图片显示得过大的旧应用可一键切回「按屏幕尺寸复制」 |
-| 复制后自动关闭 | 点工具条「复制」或按 `Enter` 成功写入剪贴板后，截图浮层 / 标注编辑器立即关闭并回到托盘，用托盘气泡给出反馈；可在设置里关闭（默认开） |
+| 复制后自动关闭 | 点工具条「复制」或按 `Enter` / `C` 成功写入剪贴板后，截图浮层（含就地标注）立即关闭并回到托盘，用托盘气泡给出反馈；可在设置里关闭（默认开） |
 | 启动时最小化 | 默认启动后不弹主窗口、只在托盘常驻；托盘左键 / 右键「显示主界面」随时打开。可在设置里关闭（默认开） |
 | 自定义全局快捷键 | 主界面「自定义快捷键」区域点一下按钮再按下组合键即可录制，立即生效并保存到本机；托盘菜单的快捷键提示同步更新。每项可单独清除，也可一键恢复默认 |
-| 桌面置顶图片 | Rust 创建 `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW` 独立悬浮窗，浮在桌面所有普通窗口之上；整块图片任意位置按住即可自由拖动（含跨显示器 / 负坐标副屏），滚轮缩放、右键菜单（复制 / 保存 / 切换置顶 / 关闭） |
-| 标注 | 文字、矩形线框、直线、箭头、画笔；颜色 / 粗细 / 撤销重做 / 移动 / 删除 |
+| 桌面置顶图片 | Rust 创建 `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW` 独立悬浮窗，浮在桌面所有普通窗口之上；带**浅蓝色双层边框**（只画在显示缓冲上，复制 / 保存仍是原图像素）；整块图片任意位置按住即可自由拖动（含跨显示器 / 负坐标副屏），滚轮缩放、右键菜单（复制 / 保存 / 切换置顶 / 关闭） |
+| 就地标注 | **不打开新窗口、不切换页面**：编辑器直接叠在冻结画面的当前选区上；文字、矩形线框、直线、箭头、画笔；颜色 / 粗细 / 撤销重做 / 移动 / 删除；`Esc` 把标注烧录进选区并返回工具栏，之后复制 / 置顶 / 保存都带标注 |
 | 保存 PNG | 输出到 `%USERPROFILE%\Pictures\Sunshot\Sunshot_yyyyMMdd_HHmmss.png` |
 | DPI 缩放适配 | 200% 缩放下框选 400×300（逻辑像素）：**保存的 PNG** 仍是 400×300，不会变成 800×600；**剪贴板**保留 800×600 全分辨率并标注 192 DPI；置顶悬浮窗保持物理像素 1:1 覆盖选区且画面清晰 |
+| 单实例启动 | 命名 mutex 保证只运行一个进程；再次启动会立即退出并激活已有实例的主界面、弹出托盘提示，**不会出现第二个托盘图标**，也不会重复注册热键 / 创建第二个 Flutter engine |
 | 托盘常驻 | 托盘图标 + 右键菜单；关闭主窗口只隐藏不退出 |
 
 ### 快捷键
@@ -31,14 +32,18 @@
 | `Ctrl + Shift + A` / `PrintScreen` | 区域截图 |
 | `Ctrl + Shift + W` | 窗口截图 |
 | `Ctrl + Shift + S` | 全屏截图 |
-| `Esc` | 取消截图 / 关闭标注编辑器 / 关闭当前置顶图片（焦点在该图片上时） |
-| `Enter` | 在选区确认后复制（并遵循「复制后自动关闭」） |
+| `Esc` | 取消截图；**标注中＝完成标注并返回选区工具栏**（第二次才关闭浮层）；关闭当前置顶图片（焦点在该图片上时） |
+| `Enter` / `C` | 选区确认后复制（并遵循「复制后自动关闭」） |
+| `A` / `P` / `S` / `R` | 选区确认后：标注 / 置顶 / 保存 PNG / 重新框选 |
+| `Ctrl+Z` / `Ctrl+Y` / `Del` | 标注中：撤销 / 重做 / 删除选中标注 |
+
+`C` / `A` / `P` / `S` / `R` 只是**截图浮层内的单键快捷方式**（与工具栏按钮共用同一个 Dart 回调），不是全局热键：仅在选区已确认、未处于标注 / 文字输入、且没有按住 `Ctrl / Alt / Shift / Win` 时生效。
 
 录制规则：点击某一项的热键按钮 → 按住至少一个 `Ctrl / Alt / Shift / Win` 再点主键 → 立即生效；支持 `A–Z`、`0–9`、`F1–F12`、`PrintScreen`、方向键、常用标点等；单独按 `Esc` 取消录制，`「清除」` 禁用该项。两个动作不能抢同一个组合，`Win + L` 等系统保留组合会被拦下；若组合已被其它程序占用，Rust 注册失败会通过事件队列在主界面提示。`PrintScreen → 区域截图` 是独立开关（默认开），被 Windows「截图工具」占用时会提示、不影响其它热键。
 
 其它固定交互：托盘左键 = 显示主界面；托盘右键 = 菜单（三种截图 / 显示主界面 / 关闭全部置顶 / 退出）。
 
-设置保存在 `%APPDATA%\Sunshot\settings.json`（纯 Dart 写 JSON，无 `shared_preferences` 等插件）：`copyClosesWindow`、`startMinimized`、`clipboardFullResolution`、`printScreenHotkey` 与 3 条 `hotkeys`。文件损坏或缺失会回退到默认值，不会阻止启动。
+设置保存在 `%APPDATA%\Sunshot\settings.json`（纯 Dart 写 JSON，无 `shared_preferences` 等插件）：`copyClosesWindow`、`startMinimized`、`clipboardFullResolution`、`printScreenHotkey`、`magnifier` 与 3 条 `hotkeys`。文件损坏、缺失或来自旧版本（缺少新字段）会按字段回退到默认值，不会阻止启动。
 
 ---
 
@@ -46,13 +51,15 @@
 
 ```
 ┌──────────────────────── Flutter (Dart) ─────────────────────────┐
-│ main.dart → app.dart（状态机：home / selecting / editing）        │
+│ main.dart → app.dart（状态机：home / selecting）                  │
 │   home.dart        启动面板、常规设置、快捷键录制 UI                │
 │   settings.dart    纯 Dart：设置模型 + JSON 持久化                  │
 │   hotkeys.dart     纯 Dart：MOD/VK 模型、键码映射、冲突检测         │
 │   hotkey_recorder.dart  组合键录制对话框                           │
-│   selection.dart   冻结画面 + 选区 painter + 悬浮工具条             │
-│   editor.dart      标注编辑（CustomPainter / 手势 / 撤销栈）        │
+│   selection.dart   冻结画面 + 选区 painter + 工具条 + 单键快捷键    │
+│   editor.dart      InlineEditor：叠在选区上的就地标注               │
+│   magnifier.dart   跟随光标的像素放大镜（IgnorePointer，不吃点击）   │
+│   loupe_math.dart  纯 Dart：取色 / 边缘裁剪 / 放大映射 / HEX        │
 │   annotations.dart 标注数据模型 + 绘制                             │
 │   shot_actions.dart 裁切 / 合成 / 编码 / 复制 / 置顶 / 保存        │
 │   png_dpi.dart     纯 Dart：给 PNG 注入 pHYs DPI 元数据            │
@@ -72,7 +79,7 @@
                             │
 ┌───────────────────────────▼─────────────────────────────────────┐
 │ C++ runner（flutter create 生成的 windows/runner）                 │
-│   main.cpp      标题设为 "Sunshot"（Rust 用 FindWindowW 定位 HWND）│
+│   main.cpp      单实例 mutex + 标题设为 "Sunshot"                  │
 │   win32_window.cpp  拦截 WM_CLOSE → 隐藏到托盘而非退出             │
 │   CMakeLists    ALL target 每次构建同步 Rust DLL + install 规则      │
 └─────────────────────────────────────────────────────────────────┘
@@ -102,9 +109,15 @@
 - **退出浮层不还原默认窗口**：`sunshot_overlay_mode(0, ...)` 只做 `ShowWindow(SW_HIDE)` + 撤销 topmost 样式位，恢复带标题栏的原始样式推迟到 `sunshot_show_normal()` / `sunshot_activate()`。因此点击「置顶」后桌面上只会出现图片，不会闪出默认主窗口。
 - **事件轮询代替 FFI 回调**：Rust 把托盘 / 热键事件压进 `Mutex<VecDeque<String>>`，Dart 每 60ms 调 `sunshot_poll_event()` 取 JSON。
 - **运行时热键重注册必须在托盘线程完成**：`RegisterHotKey(NULL, ...)` 把热键绑定到**调用线程**的消息队列，所以 `sunshot_set_hotkeys()` 只更新 `hotkeys.rs` 里的快照并 `PostMessageW(tray_hwnd, WM_APP+2)`，由托盘窗口过程执行 `UnregisterHotKey(1..4)` → `RegisterHotKey(...)`。额外统一带上 `MOD_NOREPEAT`，避免长按重复触发截图。注册失败（组合被别的软件占用）会压一条 `hotkey_failed` 事件，Dart 在主界面提示；托盘菜单文字由同一份标签生成，永远不会和实际热键不一致。若 Dart 比托盘线程先启动，快照会在托盘窗口创建后自动应用一次。
-- **「复制后关闭」与反馈**：`SelectionScreen` / `EditorScreen` 的 `_copy()` 成功后调用 `onCopyDone` → `_afterCopy()`：退出 overlay、恢复置顶图片、隐藏主窗口、同步抬升置顶层级。因为此时已经没有可见窗口承载 Flutter toast，改由 `sunshot_notify()` 弹托盘气泡。`Enter` 与工具条按钮共用同一条 `_copy()` 路径。开关关闭时保留原行为（浮层停留 + 窗口内 toast）。
+- **「复制后关闭」与反馈**：`SelectionScreen` / `InlineEditor` 的 `_copy()` 成功后调用 `onCopyDone` → `_afterCopy()`：退出 overlay、恢复置顶图片、隐藏主窗口、同步抬升置顶层级。因为此时已经没有可见窗口承载 Flutter toast，改由 `sunshot_notify()` 弹托盘气泡。`Enter` / `C` 与工具条按钮共用同一条 `_copy()` 路径。开关关闭时保留原行为（浮层停留 + 窗口内 toast）。
 - **「最小化启动」是隐藏到托盘而不是任务栏**：C++ runner 在**首帧之后**才 `ShowWindow`，因此 Dart 在 `initState`、首帧回调、350ms 定时各隐藏一次，并用 `_startupGuard` 保证托盘打开主界面后不会被延迟隐藏误关；900ms 后守卫自动失效。关闭该开关时启动即 `show_normal()`。若 DLL 加载失败则保持窗口可见，避免程序彻底不可见。
 - **设置零插件持久化**：`settings.dart` 直接把 JSON 写到 `%APPDATA%\Sunshot\settings.json`；`hotkeys.dart` 是纯 Dart（不 import Flutter），模型 / 键码映射 / 冲突检测因此可以在普通 Dart VM 上跑回归脚本。旧 DLL 缺少 `sunshot_set_hotkeys` / `sunshot_notify` 时 FFI 绑定降级为 no-op，启动不会崩。
+- **右键菜单与置顶自愈不能同时抢 Z 序**：`TrackPopupMenu` 会创建一个独立的 topmost `#32768` 菜单窗口并排在 owner 之上；而 100ms watchdog / `WM_WINDOWPOSCHANGED` 自愈一旦在菜单打开期间执行 `SetWindowPos(HWND_TOPMOST)`，不透明的置顶图片就会重新盖住菜单，表现为「右键菜单弹不出来」。`pinwin.rs` 用 `MENU_OPEN: AtomicBool` 在菜单打开期间同时暂停 watchdog **和**事件自愈，并先 `ReleaseCapture()`、设置前台窗口，用 `TPM_RETURNCMD | TPM_NONOTIFY` 与 `WM_NULL` 收尾。
+- **浅蓝边框只画在显示缓冲上**：`draw_border()` 在 `pin.shown`（resample 后的显示缓冲）外圈写深蓝描边、内圈写浅蓝，不碰 `pin.rgba`。因此右键「复制」「保存为 PNG」拿到的仍是原始像素，边框纯粹是视觉提示。实测外圈 `(59,130,196)`、内圈 `(154,213,255)`、中心白色。
+- **单实例在 C++ runner 最早期拦截**：`CreateMutexW(L"Local\\Sunshot.SingleInstance.v1")` 若得到 `ERROR_ALREADY_EXISTS`，就向已有进程的 `SunshotTrayWindow` 投递 `WM_APP+3` 并立即 `EXIT_SUCCESS` —— 发生在创建 Flutter engine / 托盘 / 热键**之前**。Rust 托盘窗口过程收到 `SECOND_INSTANCE_MESSAGE` 后 `show_normal()`、压一条 `show` 事件并弹气泡。互斥句柄刻意保持到进程结束，不提前 `CloseHandle`。
+- **就地标注不再切换页面**：`app.dart` 状态机从 `home / selecting / editing` 收窄为 `home / selecting`，独立的 `EditorScreen` 被重写为 `InlineEditor`，由 `SelectionScreen` 用 `Positioned.fill` 叠在**同一个冻结浮层**上，再以 `Positioned.fromRect` 把 `RawImage` + `AnnotationPainter` + 手势精确对到选区矩形。整个浮层只有一个 `Focus`，Esc / Del / Ctrl+Z / Ctrl+Y 通过 `GlobalKey<InlineEditorState>` 转发；`Esc` 调 `finish()` 把标注合成进裁切图，经 `onFinished` 回写 `_annotated`，工具栏后续复制 / 置顶 / 保存自动带上标注。端到端脚本用窗口计数断言「标注前后始终只有 1 个 Flutter 窗口」。
+- **像素放大镜是纯 Dart 的最近邻重绘**：`app.dart` 把抓屏时的原始 straight-RGBA `Uint8List` 零拷贝交给 `SelectionScreen`，`MouseRegion.onHover` 只更新 `ValueNotifier<Offset?>`，避免整屏 painter 重建；`PixelLoupe` 用 `FilterQuality.none` 把光标附近像素放大 8×，附像素网格、中心像素高亮、十字准星和 `X/Y · RGB · #RRGGBB · 选区尺寸` 信息条，靠近屏幕边缘自动翻转。取色 / 裁剪 / 映射拆到不依赖 `dart:ui` 的 `loupe_math.dart`，可在普通 Dart VM 跑回归；放大镜用 `IgnorePointer` 包裹，不会吞掉框选或工具栏点击。默认开启，设置里可关。
+- **工具栏与模式切换互不遮挡**：全屏截图时选区贴合屏幕，工具栏会落到左上角 `(8, 8)` 与模式切换控件重叠。抽出 `_toolbarTop()` 复用位置计算，工具栏在顶部时把模式切换下移到 `top: 78`。
 - **零第三方 Dart 插件**：只用 `package:ffi` 做原生内存分配。
 
 ---
@@ -138,7 +151,7 @@ set FLUTTER_ROOT=D:\05.Library\flutter3.29
 tools\build-windows.bat
 ```
 
-脚本会：用 `vswhere` 找真正带 VC 工具集的 VS → 手工设置 MSVC/SDK 的 `PATH`/`INCLUDE`/`LIB`（不依赖 `vcvars64.bat` / 注册表）→ `flutter assemble` 生成 AOT 与引擎产物 → 用 Ninja 配置并编译 → install。
+脚本会：用 `vswhere` 找真正带 VC 工具集的 VS → 手工设置 MSVC/SDK 的 `PATH`/`INCLUDE`/`LIB`（不依赖 `vcvars64.bat` / 注册表）→ `flutter assemble` 生成 AOT 与引擎产物 → 用 Ninja 配置并编译 → **显式执行一次 `cmake --install --config Release`**。最后一步不是冗余：`flutter_assemble` 把 AOT 写到 `build\windows\app.so`，而 Ninja 的 `install` target 在只改 Dart 源码时可能被跳过，导致交付目录 `data\app.so` 还是旧的（exe 会静默运行旧代码）。显式 install 是幂等的，能保证交付的 AOT 与源码一致。
 
 产物：`build\windows\manual\runner\sunshot.exe`
 
@@ -160,16 +173,20 @@ cargo build --release
 ```bat
 dart tools\verify_png_dpi.dart
 dart tools\verify_hotkeys.dart
+dart tools\verify_magnifier.dart
 python tools\verify_clipboard.py
+python tools\verify_pin_menu.py
 python tools\verify_behavior.py
 ```
 
 - `verify_png_dpi.dart`：`pHYs` 注入不改动任何像素、CRC 正确。
 - `verify_hotkeys.dart`：纯 Dart 校验 MOD/VK 映射、组合键标签、冲突检测、设置 JSON 往返与损坏回退。
+- `verify_magnifier.dart`：纯 Dart 校验放大镜取色、越界裁剪、边缘对齐的放大映射、HEX 格式，以及 `magnifier` 设置的 JSON 往返与旧文件回退。
 - `verify_clipboard.py`：直接加载交付 DLL，实测剪贴板五种格式、全分辨率尺寸、DPI 元数据与像素逐字节一致（**会覆盖当前剪贴板内容为测试图案**）。
-- `verify_behavior.py`：启动真实 `sunshot.exe` 做端到端验证——新 C ABI 导出、启动隐藏在托盘、托盘恢复主界面、**自定义热键 `Ctrl+Alt+F9` 真的能触发截图**、工具条「复制」按钮点击后浮层关闭且回到托盘、剪贴板仍是 3840×2160 + 192 DPI。脚本为子进程使用临时 `APPDATA`，不会改动用户设置；但**会覆盖剪贴板**，且要求运行前没有其它 `sunshot.exe` 实例。
+- `verify_pin_menu.py`：直接加载交付 DLL 启动原生托盘线程并创建置顶窗口，实测浅蓝边框的屏幕像素、右键弹出可见的 `#32768` 菜单、9 个菜单项，以及**菜单在 100ms 置顶 watchdog 运行期间仍排在图片之上**。
+- `verify_behavior.py`：启动真实 `sunshot.exe` 做端到端验证——新 C ABI 导出、启动隐藏在托盘、托盘恢复主界面、**自定义热键 `Ctrl+Alt+F9` 真的能触发截图**、**用 GDI 回读真实屏幕像素，断言截图浮层确实画出了冻结画面（非黑比例 > 25%），且放大镜 hover 后依然不黑**、`A` 进入就地标注后窗口数仍为 1 且第一次 `Esc` 不关闭浮层、第二次才关闭、复制后浮层关闭并回到托盘、剪贴板仍是 3840×2160 + 192 DPI，最后验证**二次启动立即退出且不产生第二个托盘图标**。脚本为子进程使用临时 `APPDATA`，不会改动用户设置；但**会覆盖剪贴板**，且要求运行前没有其它 `sunshot.exe` 实例。
 
-> ⚠️ 自动化注入鼠标点击前必须调用 `SetProcessDPIAware()`：在 200% 缩放下，未声明 DPI 感知的进程看到的是虚拟化坐标，`SetCursorPos(92, 74)` 会完全偏离 Flutter 工具条（表现为「点复制没反应」，但 `Enter` 正常）。这是验证脚本的坑，不是软件缺陷。
+> ⚠️ 三点自动化环境说明（都不是软件缺陷）：① 验证进程必须调用 `SetProcessDPIAware()`，否则 200% 缩放下的 `SetCursorPos` 坐标会被虚拟化；② Flutter Windows 引擎消费的是 Pointer 输入消息，在当前非交互自动化会话里 `SendInput` / `mouse_event` / 甚至直接 `PostMessageW(WM_LBUTTONDOWN)` 都**不会**产生任何 Flutter 手势回调（`WM_MOUSEMOVE` / hover 和键盘事件则正常）。因此端到端脚本用 `C/A/P/S/R`、`Enter`、`Esc` 这些**与工具栏按钮共用同一 Dart 回调**的单键快捷方式驱动，放大镜几何另由纯 Dart 脚本覆盖；真实物理鼠标点击不受影响；③ GDI `BitBlt` + `CAPTUREBLT` **可以**读回 overlay 画面。若屏幕回读全黑，那是真实的渲染缺陷而不是「GPU 画面读不回」——`SelectionScreen` 的 `Stack` 曾因一个非 positioned 子项塌陷成 0×0，导致 `CustomPaint` 拿到空画布、只剩 `Scaffold` 黑底，而 `IsWindowVisible()` 依旧为 true。上面那条屏幕像素断言就是为了拦住这类回归。
 
 ---
 
@@ -177,12 +194,12 @@ python tools\verify_behavior.py
 
 1. 启动 `sunshot.exe`，**默认直接进入托盘、不弹主窗口**，托盘出现图标和气泡提示。左键图标或右键 →「显示主界面」打开启动面板；关闭面板即再次隐藏，进程继续常驻。
    > ⚠️ 重新编译 / 覆盖 DLL 后必须**在托盘菜单点「退出」彻底结束旧进程**，再启动新 exe。托盘常驻的旧进程一直加载着旧 DLL，且会与新实例争抢主窗口，造成置顶层级、浮层显示等诡异现象。
-2. 主界面「常规设置」可切换**启动时最小化到托盘**、**复制后自动关闭浮层**、剪贴板画质；「自定义快捷键」点按钮后直接按组合键即可改三种截图热键，改动立即生效并保存，托盘菜单同步更新。
+2. 主界面「常规设置」可切换**启动时最小化到托盘**、**复制后自动关闭浮层**、**区域截图显示放大镜**、剪贴板画质；「自定义快捷键」点按钮后直接按组合键即可改三种截图热键，改动立即生效并保存，托盘菜单同步更新。程序是单实例：重复启动只会把已有实例的主界面唤出来，不会多出托盘图标。
 3. 按热键（默认 `Ctrl+Shift+A`）、点面板卡片或托盘菜单开始截图，屏幕会被「冻结」并变暗。
 4. 拖动框选，或切到「窗口选取」后把鼠标移到目标窗口上点击；工具栏出现在选区下方。
-5. 直接点 **复制 / 置顶 / 保存**，或点 **标注** 进入编辑器添加文字、线框、箭头等，再执行动作。点「复制」或按 `Enter` 后，图片写入剪贴板并**立即关闭截图窗口回到托盘**，托盘气泡提示「已复制图片到剪贴板」；需要留在浮层继续操作可在设置里关掉该开关。选区角标显示的是**保存 PNG 的尺寸**（逻辑像素）；复制到剪贴板会保留全部物理像素并附带 DPI 信息，因此粘贴后文字更清晰。
+5. 直接点 **复制 / 置顶 / 保存**（或按 `C` / `P` / `S`），或点 **标注**（`A`）**在当前选区里就地添加**文字、线框、箭头等——不会打开新窗口、不会切换页面，冻结画面和选区边框都保持原位；按 `Esc` 完成标注并回到选区工具栏，此后复制 / 置顶 / 保存都会带上标注。点「复制」或按 `Enter` 后，图片写入剪贴板并**立即关闭截图窗口回到托盘**，托盘气泡提示「已复制图片到剪贴板」；需要留在浮层继续操作可在设置里关掉该开关。选区角标显示的是**保存 PNG 的尺寸**（逻辑像素）；复制到剪贴板会保留全部物理像素并附带 DPI 信息，因此粘贴后文字更清晰。
 6. 若某个应用不读 DPI 信息、粘贴后图片明显偏大，在启动面板关掉「剪贴板保留原始分辨率」，即恢复为按屏幕尺寸复制。该开关对工具栏复制和置顶图片右键复制同时生效。
-7. 点 **置顶** 后选区浮层立即关闭，桌面上只留下图片这一个独立窗口：主窗口直接隐藏到托盘，**不会恢复成带标题栏的默认窗口**。此时图片就在所有普通窗口之上：**在图片任意位置按住左键即可自由拖动**，可拖到任意显示器；滚轮缩放、`Esc` / 双击关闭、右键菜单（复制、保存 PNG、切换置顶、放大/缩小、恢复原始尺寸、关闭）。
+7. 点 **置顶** 后选区浮层立即关闭，桌面上只留下图片这一个独立窗口：主窗口直接隐藏到托盘，**不会恢复成带标题栏的默认窗口**。图片带一圈**浅蓝色边框**便于和桌面区分（只影响显示，不影响复制 / 保存的像素）。此时图片就在所有普通窗口之上：**在图片任意位置按住左键即可自由拖动**，可拖到任意显示器；滚轮缩放、`Esc` / 双击关闭、右键菜单（复制、保存 PNG、切换置顶、放大/缩小、恢复原始尺寸、关闭）。
 8. 再次截图时，所有置顶图片会先临时隐藏，退出截图浮层后自动恢复；`Esc` 或工具栏「关闭」结束，窗口隐藏回托盘。
 
 ## 已知限制

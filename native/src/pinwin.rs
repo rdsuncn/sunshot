@@ -17,18 +17,18 @@ use windows_sys::Win32::Graphics::Gdi::{
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    GetCursorPos, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, LoadCursorW,
-    RegisterClassExW, SetForegroundWindow, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    TrackPopupMenu, UpdateLayeredWindow, CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA,
-    HTCLIENT,
+    AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
+    GetWindowRect, LoadCursorW, PostMessageW, RegisterClassExW, SetForegroundWindow,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, UpdateLayeredWindow,
+    CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA, HTCLIENT,
     IDC_ARROW, MF_SEPARATOR, MF_STRING, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_RETURNCMD, TPM_RIGHTBUTTON, ULW_ALPHA,
-    WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_RBUTTONUP,
-    WM_WINDOWPOSCHANGED, WNDCLASSEXW, WINDOWPOS, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_POPUP,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+    ULW_ALPHA, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL,
+    WM_RBUTTONUP, WM_WINDOWPOSCHANGED, WNDCLASSEXW, WINDOWPOS, WS_EX_LAYERED,
+    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::util::wide;
@@ -41,6 +41,14 @@ const MK_LBUTTON: usize = 0x0001;
 /// Pinned images must not be visible while the desktop is being frozen,
 /// otherwise they get baked into the next screenshot.
 static CAPTURE_HIDDEN: AtomicBool = AtomicBool::new(false);
+
+/// A Win32 popup menu is a *separate* topmost window stacked above its owner.
+/// While it is open, both the 100 ms watchdog and the event-driven
+/// WM_WINDOWPOSCHANGED self-healing must stay quiet: SetWindowPos(HWND_TOPMOST)
+/// would re-insert the opaque pinned image above the menu, so the menu appears
+/// never to open (or vanishes instantly). This was the root cause of the
+/// "right-click menu doesn't pop up" bug.
+static MENU_OPEN: AtomicBool = AtomicBool::new(false);
 
 #[allow(dead_code)]
 pub(crate) enum PinCommand {
@@ -329,6 +337,45 @@ fn downsample(src: &[u8], sw: i32, sh: i32, dw: i32, dh: i32) -> Vec<u8> {
     out
 }
 
+/// Paints a thin light-blue frame onto the *display* buffer. Applied after
+/// resampling, so the frame keeps a constant on-screen thickness at any zoom
+/// level. `PinWindow.rgba` (clipboard copies / saved PNG) is never modified.
+fn draw_border(buf: &mut [u8], w: i32, h: i32, thickness: i32) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let (wu, hu) = (w as usize, h as usize);
+    let t = thickness.clamp(1, w.min(h)) as usize;
+    for y in 0..hu {
+        let band = y.min(hu - 1 - y);
+        // Top / bottom bands span the whole width; middle rows only need the
+        // left / right strips. This keeps the work O((w + h) * t), which
+        // matters when a full-screen 4K capture is pinned.
+        let ranges: [(usize, usize); 2] = if band < t {
+            [(0, wu), (0, 0)]
+        } else {
+            [(0, t), (wu - t, wu)]
+        };
+        for (start, end) in ranges {
+            for x in start..end {
+                let edge = band.min(x).min(wu - 1 - x);
+                let (r, g, b) = if edge == 0 {
+                    (0x3Bu8, 0x82u8, 0xC4u8) // darker outline for contrast
+                } else {
+                    (0x9Au8, 0xD5u8, 0xFFu8) // light blue
+                };
+                let o = (y * wu + x) * 4;
+                if o + 3 < buf.len() {
+                    buf[o] = r;
+                    buf[o + 1] = g;
+                    buf[o + 2] = b;
+                    buf[o + 3] = 255;
+                }
+            }
+        }
+    }
+}
+
 unsafe fn render(pin: &mut PinWindow) {
     let nw = ((pin.w as f64 * pin.scale).round() as i32).clamp(16, 8192);
     let nh = ((pin.h as f64 * pin.scale).round() as i32).clamp(16, 8192);
@@ -339,6 +386,11 @@ unsafe fn render(pin: &mut PinWindow) {
     };
     pin.sw = nw;
     pin.sh = nh;
+    // A light-blue frame makes the floating image's bounds visible on both
+    // light and dark backgrounds (Snipaste-style). Thickness follows the DPI
+    // factor so it stays ~2 logical pixels on a 200% display.
+    let border = (2.0 * pin.content_scale).round().clamp(2.0, 6.0) as i32;
+    draw_border(&mut pin.shown, nw, nh, border);
 
     let screen_dc = GetDC(0);
     let mem_dc = CreateCompatibleDC(screen_dc);
@@ -504,7 +556,9 @@ unsafe fn create_window(
 /// watchdog only changes Z order (SWP_NOMOVE/NOSIZE), and a lost WM_LBUTTONUP
 /// used to leave DRAG set forever, which permanently disabled the watchdog.
 pub(crate) fn enforce_topmost() {
-    if CAPTURE_HIDDEN.load(Ordering::Relaxed) {
+    // A popup menu is a separate topmost window. Re-asserting our own Z order
+    // while it is open would cover the menu with the opaque pinned image.
+    if CAPTURE_HIDDEN.load(Ordering::Relaxed) || MENU_OPEN.load(Ordering::Relaxed) {
         return;
     }
     let mut windows: Vec<isize> = pins()
@@ -585,6 +639,16 @@ fn apply_zoom(id: i32, factor: f64) {
 
 fn show_context_menu(hwnd: isize, id: i32) {
     unsafe {
+        // A previous drag may still own the mouse capture, which would eat the
+        // menu's mouse messages. Clear it before entering TrackPopupMenu.
+        ReleaseCapture();
+        *DRAG.lock().unwrap() = None;
+
+        // TrackPopupMenu runs a nested message loop on this thread. The 50 ms
+        // timer keeps firing during it, so without this flag the watchdog
+        // would push the pinned image above the (separate) menu window.
+        MENU_OPEN.store(true, Ordering::Relaxed);
+
         let menu = CreatePopupMenu();
         let items: [(u32, usize, &str); 9] = [
             (MF_STRING, 200, "复制到剪切板"),
@@ -603,17 +667,27 @@ fn show_context_menu(hwnd: isize, id: i32) {
         }
         let mut pt: POINT = std::mem::zeroed();
         GetCursorPos(&mut pt);
-        SetForegroundWindow(hwnd);
+        // Windows only lets a menu belong to the foreground window; a layered
+        // WS_EX_TOOLWINDOW can lose that status when the user clicks another
+        // app. Claim it explicitly (and bring it to the top of its band).
+        if GetForegroundWindow() != hwnd {
+            SetForegroundWindow(hwnd);
+            BringWindowToTop(hwnd);
+        }
         let choice = TrackPopupMenu(
             menu,
-            TPM_RETURNCMD | TPM_RIGHTBUTTON,
+            TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
             pt.x,
             pt.y,
             0,
             hwnd,
             std::ptr::null(),
         );
+        // The documented workaround for a notification-icon style menu: post a
+        // benign message so the menu dismisses on the first click outside.
+        PostMessageW(hwnd, WM_NULL, 0, 0);
         DestroyMenu(menu);
+        MENU_OPEN.store(false, Ordering::Relaxed);
         match choice {
             200 => copy_one(id),
             201 => push_event(format!("{{\"type\":\"pin_save\",\"id\":{}}}", id)),
@@ -657,6 +731,7 @@ unsafe extern "system" fn pin_proc(
                 if p.flags & SWP_NOZORDER == 0
                     && p.hwndInsertAfter != HWND_TOPMOST
                     && !CAPTURE_HIDDEN.load(Ordering::Relaxed)
+                    && !MENU_OPEN.load(Ordering::Relaxed)
                 {
                     let keep_top = pins()
                         .lock()

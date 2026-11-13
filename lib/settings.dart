@@ -14,6 +14,7 @@ class AppSettings {
   bool startMinimized;
   bool clipboardFullResolution;
   bool printScreenHotkey;
+  bool magnifier;
   List<HotkeyBinding> hotkeys;
 
   AppSettings({
@@ -21,6 +22,7 @@ class AppSettings {
     required this.startMinimized,
     required this.clipboardFullResolution,
     required this.printScreenHotkey,
+    required this.magnifier,
     required this.hotkeys,
   });
 
@@ -29,6 +31,7 @@ class AppSettings {
         startMinimized: true,
         clipboardFullResolution: true,
         printScreenHotkey: true,
+        magnifier: true,
         hotkeys: List<HotkeyBinding>.of(HotkeyBinding.defaults),
       );
 
@@ -37,6 +40,7 @@ class AppSettings {
     bool? startMinimized,
     bool? clipboardFullResolution,
     bool? printScreenHotkey,
+    bool? magnifier,
     List<HotkeyBinding>? hotkeys,
   }) =>
       AppSettings(
@@ -45,6 +49,7 @@ class AppSettings {
         clipboardFullResolution:
             clipboardFullResolution ?? this.clipboardFullResolution,
         printScreenHotkey: printScreenHotkey ?? this.printScreenHotkey,
+        magnifier: magnifier ?? this.magnifier,
         hotkeys: hotkeys == null
             ? List<HotkeyBinding>.of(this.hotkeys)
             : List<HotkeyBinding>.of(hotkeys),
@@ -55,6 +60,7 @@ class AppSettings {
         'startMinimized': startMinimized,
         'clipboardFullResolution': clipboardFullResolution,
         'printScreenHotkey': printScreenHotkey,
+        'magnifier': magnifier,
         'hotkeys': hotkeys.map((h) => h.toJson()).toList(),
       };
 
@@ -80,6 +86,7 @@ class AppSettings {
       startMinimized: flag('startMinimized', true),
       clipboardFullResolution: flag('clipboardFullResolution', true),
       printScreenHotkey: flag('printScreenHotkey', true),
+      magnifier: flag('magnifier', true),
       hotkeys: parsed,
     );
   }

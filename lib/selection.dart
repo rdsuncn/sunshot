@@ -3,6 +3,8 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'editor.dart';
+import 'magnifier.dart';
 import 'models.dart';
 import 'shot_actions.dart';
 
@@ -21,7 +23,11 @@ class SelectionScreen extends StatefulWidget {
   /// overlay dismisses itself and returns straight to the tray.
   final VoidCallback onCopyDone;
   final bool copyClosesWindow;
-  final void Function(ui.Image cropped, Rect area) onEdit;
+  /// Enables the cursor-following pixel loupe.
+  final bool showMagnifier;
+  /// Raw straight-RGBA pixels of the frozen screen, used by the loupe's
+  /// colour readout. Already owned by app.dart, so this is a zero-copy handoff.
+  final Uint8List? pixels;
   final void Function(int id, Uint8List png) onPinned;
   /// Reports the overlay's real logical/physical pixel ratio. Exported images
   /// are scaled by this so their size matches the on-screen selection even
@@ -39,7 +45,8 @@ class SelectionScreen extends StatefulWidget {
     required this.onPinnedDone,
     required this.onCopyDone,
     required this.copyClosesWindow,
-    required this.onEdit,
+    required this.showMagnifier,
+    required this.pixels,
     required this.onPinned,
     required this.onScaleChanged,
     required this.onToast,
@@ -50,15 +57,35 @@ class SelectionScreen extends StatefulWidget {
 }
 
 class _SelectionScreenState extends State<SelectionScreen> {
+  static const double _toolbarWidth = 474.0;
+  static const double _toolbarHeight = 58.0;
+
   Size _view = const Size(1, 1);
   double _reportedScale = 0;
   Rect? _selection; // physical screen coordinates
   Offset? _dragStart;
   bool _confirmed = false;
   bool _busy = false;
+  bool _editing = false;
   late bool _windowMode;
   WindowEntry? _hovered;
   ui.Image? _cropped;
+  /// Image with annotations burned in, used by the selection toolbar once the
+  /// inline editor has finished.
+  ui.Image? _annotated;
+
+  /// The loupe follows the mouse without rebuilding the full-screen painter.
+  final ValueNotifier<Offset?> _cursor = ValueNotifier<Offset?>(null);
+  /// Single focus owner: SelectionScreen forwards annotation shortcuts to the
+  /// inline editor through this key.
+  final GlobalKey<InlineEditorState> _editorKey =
+      GlobalKey<InlineEditorState>();
+
+  @override
+  void dispose() {
+    _cursor.dispose();
+    super.dispose();
+  }
 
   @override
   void initState() {
@@ -90,10 +117,18 @@ class _SelectionScreenState extends State<SelectionScreen> {
         (physical.bottom - widget.screen.y) * _sy,
       );
 
-  void _clearCrop() => _cropped = null;
+  void _clearCrop() {
+    _cropped = null;
+    _annotated = null;
+  }
+
+  void _updateCursor(Offset local) {
+    if (_cursor.value != local) _cursor.value = local;
+  }
 
   void _onPanStart(Offset local) {
     if (_windowMode) return;
+    _updateCursor(local);
     final p = _physical(local);
     setState(() {
       _dragStart = p;
@@ -105,6 +140,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   void _onPanUpdate(Offset local) {
     if (_windowMode || _dragStart == null) return;
+    _updateCursor(local);
     setState(() => _selection = Rect.fromPoints(_dragStart!, _physical(local)));
   }
 
@@ -122,6 +158,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
   }
 
   void _onTap(Offset local) {
+    _updateCursor(local);
     if (!_windowMode) return;
     if (_hovered != null) {
       setState(() {
@@ -133,6 +170,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
   }
 
   void _onHover(Offset local) {
+    _updateCursor(local);
     if (!_windowMode || _confirmed) return;
     final p = _physical(local);
     WindowEntry? found;
@@ -159,12 +197,14 @@ class _SelectionScreenState extends State<SelectionScreen> {
       _hovered = null;
       _confirmed = false;
       _dragStart = null;
+      _editing = false;
       _clearCrop();
     });
   }
 
   Future<ui.Image> _finalImage() async {
     if (_selection == null) throw StateError('no selection');
+    if (_annotated != null) return _annotated!;
     _cropped ??= await ShotActions.crop(widget.frozen, _selection!);
     return _cropped!;
   }
@@ -173,8 +213,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
     if (_busy || _selection == null) return;
     setState(() => _busy = true);
     try {
-      final image = await _finalImage();
-      await action(image);
+      await action(await _finalImage());
     } catch (e) {
       widget.onToast('操作失败：$e');
     } finally {
@@ -218,9 +257,45 @@ class _SelectionScreenState extends State<SelectionScreen> {
         widget.onToast('已保存：$path');
       });
 
+  /// "Annotate" no longer opens a page or a window: the cropped image is
+  /// handed to [InlineEditor], which is layered directly on the selection
+  /// rectangle inside this same frozen overlay.
   void _edit() => _run((image) async {
-        widget.onEdit(image, _selection!);
+        setState(() {
+          _cropped = image;
+          _editing = true;
+        });
       });
+
+  void _onFinished(ui.Image image) {
+    if (!mounted) return;
+    setState(() {
+      _annotated = image;
+      _cropped = image;
+      _editing = false;
+    });
+  }
+
+  bool get _modifiersHeld {
+    final keyboard = HardwareKeyboard.instance;
+    return keyboard.isControlPressed ||
+        keyboard.isAltPressed ||
+        keyboard.isMetaPressed ||
+        keyboard.isShiftPressed;
+  }
+
+  /// Where the action toolbar lands. Extracted so the mode switch can step
+  /// out of its way when a full-screen selection pushes it to the top-left.
+  double _toolbarTop(Rect sel) {
+    final maxTop = _view.height - _toolbarHeight > 8.0
+        ? _view.height - _toolbarHeight
+        : 8.0;
+    var top = sel.bottom + 12;
+    if (top + _toolbarHeight > _view.height) {
+      top = (sel.top - _toolbarHeight - 12).clamp(8.0, maxTop).toDouble();
+    }
+    return top.clamp(8.0, maxTop).toDouble();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -228,6 +303,36 @@ class _SelectionScreenState extends State<SelectionScreen> {
       autofocus: true,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent) {
+          final editor = _editorKey.currentState;
+          if (_editing) {
+            // One focus node owns the whole overlay; annotation shortcuts are
+            // forwarded to the inline editor so it needs no Focus of its own.
+            if (event.logicalKey == LogicalKeyboardKey.escape) {
+              if (editor?.isTextEditing ?? false) {
+                editor!.cancelText();
+              } else {
+                // Esc keeps the annotations: finishing burns them into the
+                // crop and returns to the selection toolbar.
+                editor?.finish();
+              }
+              return KeyEventResult.handled;
+            }
+            if (event.logicalKey == LogicalKeyboardKey.delete ||
+                event.logicalKey == LogicalKeyboardKey.backspace) {
+              editor?.deleteSelected();
+              return KeyEventResult.handled;
+            }
+            final ctrl = HardwareKeyboard.instance.isControlPressed;
+            if (ctrl && event.logicalKey == LogicalKeyboardKey.keyZ) {
+              editor?.undo();
+              return KeyEventResult.handled;
+            }
+            if (ctrl && event.logicalKey == LogicalKeyboardKey.keyY) {
+              editor?.redo();
+              return KeyEventResult.handled;
+            }
+            return KeyEventResult.ignored;
+          }
           if (event.logicalKey == LogicalKeyboardKey.escape) {
             widget.onClose();
             return KeyEventResult.handled;
@@ -235,6 +340,32 @@ class _SelectionScreenState extends State<SelectionScreen> {
           if (event.logicalKey == LogicalKeyboardKey.enter && _confirmed) {
             _copy();
             return KeyEventResult.handled;
+          }
+          // Snipaste-style one-key shortcuts for the toolbar. Only active
+          // with a confirmed selection and no modifier held, so global
+          // hotkeys and annotation text entry are never swallowed.
+          if (_confirmed && !_modifiersHeld) {
+            final key = event.logicalKey;
+            if (key == LogicalKeyboardKey.keyC) {
+              _copy();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.keyA) {
+              _edit();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.keyP) {
+              _pin();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.keyS) {
+              _save();
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.keyR) {
+              _reset();
+              return KeyEventResult.handled;
+            }
           }
         }
         return KeyEventResult.ignored;
@@ -259,18 +390,44 @@ class _SelectionScreenState extends State<SelectionScreen> {
                 _selection == null ? null : _logical(_selection!);
             final hoveredLogical =
                 _hovered == null ? null : _logical(_hovered!.rect);
+            final selectionSize = _selection == null
+                ? null
+                : Size(_selection!.width * _sx, _selection!.height * _sy);
+            final toolbarTop = selectionLogical == null
+                ? 0.0
+                : _toolbarTop(selectionLogical);
+            final switchTop = (_confirmed && toolbarTop < 74.0) ? 78.0 : 16.0;
+            // RenderStack sizes itself from its NON-positioned children. With
+            // none, it uses constraints.biggest (the whole virtual screen);
+            // a single stray SizedBox.shrink() collapses it to 0x0, which
+            // makes every Positioned.fill child a 0x0 canvas and leaves only
+            // Scaffold's black background on screen. Keep the Stack expanded
+            // explicitly AND keep every child positioned (see the loupe), so
+            // adding a widget later cannot silently black out the capture.
             return Stack(
+              fit: StackFit.expand,
               children: [
                 Positioned.fill(
+                  // While annotating, disable the selector callbacks instead
+                  // of wrapping the subtree in IgnorePointer: the inline
+                  // editor sits above it in the Stack and wins hit testing,
+                  // and keeping the MouseRegion alive preserves hover input.
                   child: MouseRegion(
                     onHover: (e) => _onHover(e.localPosition),
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
-                      onPanStart: (d) => _onPanStart(d.localPosition),
-                      onPanUpdate: (d) => _onPanUpdate(d.localPosition),
-                      onPanEnd: (_) => _onPanEnd(),
-                      onTapDown: (d) => _onTap(d.localPosition),
-                      onSecondaryTapDown: (_) => widget.onClose(),
+                      onPanStart: _editing
+                          ? null
+                          : (d) => _onPanStart(d.localPosition),
+                      onPanUpdate: _editing
+                          ? null
+                          : (d) => _onPanUpdate(d.localPosition),
+                      onPanEnd: _editing ? null : (_) => _onPanEnd(),
+                      onTapDown: _editing
+                          ? null
+                          : (d) => _onTap(d.localPosition),
+                      onSecondaryTapDown:
+                          _editing ? null : (_) => widget.onClose(),
                       child: CustomPaint(
                         painter: SelectionPainter(
                           frozen: widget.frozen,
@@ -280,24 +437,72 @@ class _SelectionScreenState extends State<SelectionScreen> {
                           confirmed: _confirmed,
                           // Show the size the exported image will actually
                           // have (logical pixels), not the raw capture size.
-                          displaySize: _selection == null
-                              ? null
-                              : Size(_selection!.width * _sx,
-                                  _selection!.height * _sy),
+                          displaySize: selectionSize,
                         ),
                         child: const SizedBox.expand(),
                       ),
                     ),
                   ),
                 ),
-                Positioned(
-                  left: 16,
-                  top: 16,
-                  child: _buildModeSwitch(),
-                ),
-                if (_confirmed && selectionLogical != null)
+                if (!_editing)
+                  ValueListenableBuilder<Offset?>(
+                    valueListenable: _cursor,
+                    builder: (context, cursor, _) {
+                      if (!widget.showMagnifier || _busy || cursor == null) {
+                        // Stay a positioned child even when hidden: a plain
+                        // SizedBox.shrink() is a non-positioned child and would
+                        // collapse the Stack's layout (see the comment above).
+                        return const Positioned(
+                          left: 0,
+                          top: 0,
+                          width: 0,
+                          height: 0,
+                          child: SizedBox.shrink(),
+                        );
+                      }
+                      return PixelLoupe(
+                        image: widget.frozen,
+                        pixels: widget.pixels,
+                        imageSize: Size(widget.frozen.width.toDouble(),
+                            widget.frozen.height.toDouble()),
+                        cursor: cursor,
+                        sx: _sx,
+                        sy: _sy,
+                        view: _view,
+                        selectionSize: selectionSize,
+                        screenOriginX: widget.screen.x,
+                        screenOriginY: widget.screen.y,
+                      );
+                    },
+                  ),
+                if (!_editing)
+                  Positioned(
+                    left: 16,
+                    top: switchTop,
+                    child: _buildModeSwitch(),
+                  ),
+                if (_editing && _cropped != null && selectionLogical != null)
+                  Positioned.fill(
+                    child: InlineEditor(
+                      key: _editorKey,
+                      base: _cropped!,
+                      area: selectionLogical,
+                      pinPosition:
+                          Offset(_selection!.left, _selection!.top),
+                      view: _view,
+                      copyClosesWindow: widget.copyClosesWindow,
+                      onClose: widget.onClose,
+                      onExit: () => setState(() => _editing = false),
+                      onPinnedDone: widget.onPinnedDone,
+                      onCopyDone: widget.onCopyDone,
+                      onFinished: _onFinished,
+                      onPinned: widget.onPinned,
+                      onToast: widget.onToast,
+                    ),
+                  )
+                else if (_confirmed && selectionLogical != null)
                   _buildToolbar(selectionLogical),
-                if (_busy)
+                if (_busy && !_editing)
                   const Positioned.fill(
                     child: ColoredBox(
                       color: Color(0x33000000),
@@ -345,8 +550,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
           const SizedBox(width: 12),
           Text(
             widget.copyClosesWindow
-                ? 'Esc 取消 · 拖动选择区域 · Enter 复制并关闭'
-                : 'Esc 取消 · 拖动选择区域 · Enter 复制',
+                ? 'Esc 取消 · 拖动框选 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
+                : 'Esc 取消 · 拖动框选 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选',
             style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
         ],
@@ -355,21 +560,11 @@ class _SelectionScreenState extends State<SelectionScreen> {
   }
 
   Widget _buildToolbar(Rect sel) {
-    const toolbarWidth = 474.0;
-    const toolbarHeight = 58.0;
-    final maxLeft = _view.width - toolbarWidth > 8.0
-        ? _view.width - toolbarWidth
+    final maxLeft = _view.width - _toolbarWidth > 8.0
+        ? _view.width - _toolbarWidth
         : 8.0;
-    final maxTop = _view.height - toolbarHeight > 8.0
-        ? _view.height - toolbarHeight
-        : 8.0;
-    var left = sel.left;
-    var top = sel.bottom + 12;
-    if (top + toolbarHeight > _view.height) {
-      top = (sel.top - toolbarHeight - 12).clamp(8.0, maxTop).toDouble();
-    }
-    left = left.clamp(8.0, maxLeft).toDouble();
-    top = top.clamp(8.0, maxTop).toDouble();
+    final left = sel.left.clamp(8.0, maxLeft).toDouble();
+    final top = _toolbarTop(sel);
 
     return Positioned(
       left: left,
@@ -377,8 +572,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
       child: Material(
         color: Colors.transparent,
         child: Container(
-          width: toolbarWidth,
-          height: toolbarHeight,
+          width: _toolbarWidth,
+          height: _toolbarHeight,
           decoration: BoxDecoration(
             color: const Color(0xF21B2230),
             borderRadius: BorderRadius.circular(12),
