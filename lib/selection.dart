@@ -585,12 +585,12 @@ class _SelectionScreenState extends State<SelectionScreen> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ActionButton(icon: Icons.copy, label: '复制', onTap: _copy),
-              _ActionButton(icon: Icons.push_pin_outlined, label: '置顶', onTap: _pin),
+              _ActionButton(icon: Icons.close, label: '关闭', onTap: widget.onClose),
               _ActionButton(icon: Icons.brush, label: '标注', onTap: _edit),
               _ActionButton(icon: Icons.save_outlined, label: '保存', onTap: _save),
               _ActionButton(icon: Icons.refresh, label: '重选', onTap: _reset),
-              _ActionButton(icon: Icons.close, label: '关闭', onTap: widget.onClose),
+              _ActionButton(icon: Icons.push_pin_outlined, label: '置顶', onTap: _pin),
+              _ActionButton(icon: Icons.copy, label: '复制', onTap: _copy),
             ],
           ),
         ),
