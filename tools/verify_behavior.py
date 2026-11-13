@@ -75,6 +75,15 @@ u.GetClipboardData.restype = ctypes.c_void_p
 u.OpenClipboard.argtypes = [ctypes.c_void_p]
 u.OpenClipboard.restype = ctypes.c_int
 u.CloseClipboard.restype = ctypes.c_int
+u.GetForegroundWindow.restype = ctypes.c_void_p
+u.GetWindowThreadProcessId.restype = wintypes.DWORD
+u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD,
+                                wintypes.BOOL]
+u.AttachThreadInput.restype = wintypes.BOOL
+u.BringWindowToTop.argtypes = [ctypes.c_void_p]
+u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
+u.SwitchToThisWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+k.GetCurrentThreadId.restype = wintypes.DWORD
 k.GlobalLock.argtypes = [ctypes.c_void_p]
 k.GlobalLock.restype = ctypes.c_void_p
 k.GlobalUnlock.argtypes = [ctypes.c_void_p]
@@ -136,7 +145,36 @@ def count_main_windows(pid):
     return count
 
 
-def press_combo(virtual_keys):
+def force_foreground(hwnd):
+    """Windows refuses SetForegroundWindow from a background process unless
+    it shares an input queue with the current foreground thread (or the user
+    just pressed ALT). Do both so keybd_event actually reaches Flutter."""
+    target = ctypes.c_void_p(hwnd)
+    fg = u.GetForegroundWindow()
+    if fg == hwnd:
+        return True
+    cur_tid = k.GetCurrentThreadId()
+    fg_tid = u.GetWindowThreadProcessId(ctypes.c_void_p(fg), None) if fg else 0
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(u.AttachThreadInput(cur_tid, fg_tid, True))
+    u.keybd_event(0x12, 0, 0, 0)  # synthetic ALT unlocks the restriction
+    u.keybd_event(0x12, 0, KEYUP, 0)
+    u.BringWindowToTop(target)
+    u.SetForegroundWindow(target)
+    u.SwitchToThisWindow(target, 1)
+    if attached:
+        u.AttachThreadInput(cur_tid, fg_tid, False)
+    return u.GetForegroundWindow() == hwnd
+
+
+def press_combo(virtual_keys, hwnd=0):
+    # Global hotkeys are delivered by the native hook regardless of focus, but
+    # Escape / Enter / A are window keys and go to the FOREGROUND window. An
+    # unrelated app (e.g. a browser) can otherwise swallow every shortcut.
+    if hwnd:
+        force_foreground(hwnd)
+        time.sleep(0.25)
     for vk in virtual_keys:
         u.keybd_event(vk, 0, 0, 0)
         time.sleep(0.05)
@@ -332,7 +370,7 @@ def verify_exe():
                          "custom hotkey overlay"),
               "custom Ctrl+Alt+F9 starts a region capture")
         time.sleep(0.6)
-        press_combo([VK_ESCAPE])
+        press_combo([VK_ESCAPE], main)
         check(wait_until(lambda: not visible(main), 6.0,
                          "Escape closes the overlay"),
               "Escape closes the overlay and hides the launcher again")
@@ -377,20 +415,20 @@ def verify_exe():
         # keeps the SAME overlay alive: its Esc finishes the annotation and
         # returns to the selection toolbar; only a second Esc closes it.
         windows_before = count_main_windows(proc.pid)
-        press_combo([VK_A])
+        press_combo([VK_A], main)
         # A full-screen crop is a 3840x2160 GPU texture allocation; allow the
         # asynchronous _edit() to finish before probing Escape.
         time.sleep(4.0)
         check(visible(main), "annotate keeps the frozen overlay visible")
         check(windows_before == 1 and count_main_windows(proc.pid) == 1,
               "inline annotation creates no second window")
-        press_combo([VK_ESCAPE])
+        press_combo([VK_ESCAPE], main)
         # Esc burns the annotations into the crop (another full-size GPU
         # composite) before returning to the toolbar; wait for it to settle.
         time.sleep(3.0)
         check(visible(main),
               "Esc finishes inline annotation without closing the overlay")
-        press_combo([VK_ESCAPE])
+        press_combo([VK_ESCAPE], main)
         check(wait_until(lambda: not visible(main), 6.0,
                          "second Esc closes the overlay"),
               "second Esc returns the overlay to the tray")
@@ -403,7 +441,7 @@ def verify_exe():
         # Enter / C both invoke the exact same _copy() callback as the 复制
         # button. Synthetic mouse clicks never reach Flutter's pointer
         # pipeline in this session (see module docstring), so drive it by key.
-        press_combo([VK_RETURN])
+        press_combo([VK_RETURN], main)
         check(wait_until(lambda: not visible(main), 10.0,
                          "overlay closes after copy"),
               "copy closes the capture window and returns to the tray")

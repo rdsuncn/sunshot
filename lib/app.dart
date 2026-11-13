@@ -481,6 +481,11 @@ class _SunshotAppState extends State<SunshotApp>
 
   @override
   Widget build(BuildContext context) {
+    // This context sits ABOVE MaterialApp, so Theme.of() would always return
+    // the ambient (light) theme. Resolve the toast chrome from the effective
+    // brightness we already computed instead.
+    final chrome = OverlayColors(
+        OverlayPaletteSpec.forBrightness(_brightness));
     Widget page;
     switch (_phase) {
       case Phase.selecting:
@@ -546,15 +551,18 @@ class _SunshotAppState extends State<SunshotApp>
                       padding: const EdgeInsets.symmetric(
                           horizontal: 16, vertical: 10),
                       decoration: BoxDecoration(
-                        color: const Color(0xEE1B2230),
+                        color: chrome.surfaceStrong,
                         borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: Colors.white24),
+                        border: Border.all(color: chrome.border),
+                        boxShadow: [
+                          BoxShadow(color: chrome.shadow, blurRadius: 12)
+                        ],
                       ),
                       child: Text(
                         _toast!,
                         textAlign: TextAlign.center,
-                        style: const TextStyle(
-                            color: Colors.white, fontSize: 12.5),
+                        style: TextStyle(
+                            color: chrome.text, fontSize: 12.5),
                       ),
                     ),
                   ),

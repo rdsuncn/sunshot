@@ -4,9 +4,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 
 import 'annotations.dart';
+import 'app_theme.dart';
 import 'shot_actions.dart';
 
-const Color _accent = Color(0xFF2563EB);
+/// Ink colours offered to the user. These are painted INTO the screenshot, so
+/// they are intentionally theme-independent (white and near-black must remain
+/// available on both light and dark UI themes).
 const List<Color> _palette = [
   Color(0xFFFF3B30),
   Color(0xFF2563EB),
@@ -333,12 +336,15 @@ class InlineEditorState extends State<InlineEditor> {
 
   @override
   Widget build(BuildContext context) {
+    // Resolve the chrome once per frame and pass it down: the annotation
+    // toolbar, badge and text field all follow the effective UI theme.
+    final c = OverlayColors.of(context);
     return Stack(
       children: [
         Positioned.fromRect(rect: widget.area, child: _buildCanvas()),
-        _buildBadge(),
-        if (_textAnchor != null) _buildTextInput(),
-        _buildToolbar(),
+        _buildBadge(c),
+        if (_textAnchor != null) _buildTextInput(c),
+        _buildToolbar(c),
         if (_busy)
           Positioned.fromRect(
             rect: widget.area,
@@ -395,7 +401,7 @@ class InlineEditorState extends State<InlineEditor> {
     );
   }
 
-  Widget _buildBadge() {
+  Widget _buildBadge(OverlayColors c) {
     final top = widget.area.top > 32
         ? widget.area.top - 28
         : widget.area.top + 6;
@@ -407,20 +413,20 @@ class InlineEditorState extends State<InlineEditor> {
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
           decoration: BoxDecoration(
-            color: const Color(0xE62563EB),
+            color: c.labelBackground,
             borderRadius: BorderRadius.circular(4),
           ),
-          child: const Text(
+          child: Text(
             '标注中 · 拖动绘制 · Esc 完成并返回选区',
             style: TextStyle(
-                color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600),
+                color: c.onAccent, fontSize: 11, fontWeight: FontWeight.w600),
           ),
         ),
       ),
     );
   }
 
-  Widget _buildTextInput() {
+  Widget _buildTextInput(OverlayColors c) {
     final anchor = _textAnchor!;
     final left = (widget.area.left + anchor.dx * _scale - 4)
         .clamp(6.0, (widget.view.width - 254).clamp(6.0, widget.view.width));
@@ -436,11 +442,11 @@ class InlineEditorState extends State<InlineEditor> {
           height: 90,
           padding: const EdgeInsets.fromLTRB(8, 6, 8, 4),
           decoration: BoxDecoration(
-            color: const Color(0xF21B2230),
+            color: c.surfaceStrong,
             borderRadius: BorderRadius.circular(8),
-            border: Border.all(color: const Color(0xFF9AD5FF), width: 1.5),
-            boxShadow: const [
-              BoxShadow(color: Colors.black54, blurRadius: 12)
+            border: Border.all(color: c.accent, width: 1.5),
+            boxShadow: [
+              BoxShadow(color: c.shadow, blurRadius: 12)
             ],
           ),
           child: Column(
@@ -451,12 +457,21 @@ class InlineEditorState extends State<InlineEditor> {
                   controller: _textController,
                   autofocus: true,
                   maxLines: 1,
-                  style: const TextStyle(color: Colors.white, fontSize: 12),
-                  decoration: const InputDecoration(
+                  cursorColor: c.accent,
+                  style: TextStyle(color: c.text, fontSize: 12),
+                  decoration: InputDecoration(
                     hintText: '输入文字后回车',
-                    hintStyle: TextStyle(color: Colors.white38, fontSize: 11),
-                    contentPadding: EdgeInsets.symmetric(horizontal: 8),
-                    border: OutlineInputBorder(),
+                    hintStyle:
+                        TextStyle(color: c.textFaint, fontSize: 11),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    filled: true,
+                    fillColor: c.fieldFill,
+                    border:
+                        OutlineInputBorder(borderSide: BorderSide(color: c.border)),
+                    enabledBorder:
+                        OutlineInputBorder(borderSide: BorderSide(color: c.border)),
+                    focusedBorder: OutlineInputBorder(
+                        borderSide: BorderSide(color: c.accent, width: 1.5)),
                     isDense: true,
                   ),
                   onSubmitted: (_) => _commitText(),
@@ -470,13 +485,15 @@ class InlineEditorState extends State<InlineEditor> {
                     style: TextButton.styleFrom(
                         minimumSize: const Size(48, 28),
                         padding: EdgeInsets.zero),
-                    child: const Text('取消',
-                        style: TextStyle(color: Colors.white70, fontSize: 11)),
+                    child: Text('取消',
+                        style: TextStyle(color: c.textMuted, fontSize: 11)),
                   ),
                   const SizedBox(width: 4),
                   FilledButton(
                     onPressed: _commitText,
                     style: FilledButton.styleFrom(
+                        backgroundColor: c.accent,
+                        foregroundColor: c.onAccent,
                         minimumSize: const Size(52, 28),
                         padding: EdgeInsets.zero),
                     child: const Text('确定',
@@ -491,7 +508,7 @@ class InlineEditorState extends State<InlineEditor> {
     );
   }
 
-  Widget _buildToolbar() {
+  Widget _buildToolbar(OverlayColors c) {
     const toolbarWidth = 690.0;
     const toolbarHeight = 92.0;
     final maxLeft =
@@ -516,12 +533,14 @@ class InlineEditorState extends State<InlineEditor> {
           height: toolbarHeight,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
-            color: const Color(0xF21B2230),
+            color: c.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
-            boxShadow: const [
+            border: Border.all(color: c.border),
+            boxShadow: [
               BoxShadow(
-                  color: Colors.black54, blurRadius: 18, offset: Offset(0, 6))
+                  color: c.shadow,
+                  blurRadius: 18,
+                  offset: const Offset(0, 6))
             ],
           ),
           child: Column(
@@ -531,30 +550,29 @@ class InlineEditorState extends State<InlineEditor> {
                 height: 40,
                 child: Row(
                   children: [
-                    _toolButton(Tool.move, Icons.open_with, '选择'),
-                    _toolButton(Tool.rect, Icons.crop_square, '线框'),
-                    _toolButton(Tool.line, Icons.remove, '直线'),
-                    _toolButton(Tool.arrow, Icons.arrow_forward, '箭头'),
-                    _toolButton(Tool.pen, Icons.draw, '画笔'),
-                    _toolButton(Tool.text, Icons.text_fields, '文字'),
+                    _toolButton(Tool.move, Icons.open_with, '选择', c),
+                    _toolButton(Tool.rect, Icons.crop_square, '线框', c),
+                    _toolButton(Tool.line, Icons.remove, '直线', c),
+                    _toolButton(Tool.arrow, Icons.arrow_forward, '箭头', c),
+                    _toolButton(Tool.pen, Icons.draw, '画笔', c),
+                    _toolButton(Tool.text, Icons.text_fields, '文字', c),
                     const SizedBox(width: 8),
-                    const VerticalDivider(color: Colors.white12, width: 1),
+                    VerticalDivider(color: c.borderSubtle, width: 1),
                     const SizedBox(width: 8),
-                    ..._palette.map((c) => Padding(
+                    // `ink` is a drawing colour, `c` is the UI chrome palette.
+                    ..._palette.map((ink) => Padding(
                           padding: const EdgeInsets.only(right: 5),
                           child: GestureDetector(
-                            onTap: () => setState(() => _color = c),
+                            onTap: () => setState(() => _color = ink),
                             child: Container(
                               width: 20,
                               height: 20,
                               decoration: BoxDecoration(
-                                color: c,
+                                color: ink,
                                 shape: BoxShape.circle,
                                 border: Border.all(
-                                  color: _color == c
-                                      ? Colors.white
-                                      : Colors.white24,
-                                  width: _color == c ? 2.5 : 1,
+                                  color: _color == ink ? c.accent : c.border,
+                                  width: _color == ink ? 2.5 : 1,
                                 ),
                               ),
                             ),
@@ -569,14 +587,17 @@ class InlineEditorState extends State<InlineEditor> {
                         max: 14,
                         divisions: 13,
                         label: '${_stroke.round()}',
+                        activeColor: c.accent,
+                        inactiveColor: c.borderSubtle,
                         onChanged: (v) => setState(() => _stroke = v),
                       ),
                     ),
-                    _iconButton(Icons.undo, '撤销 (Ctrl+Z)', undo),
-                    _iconButton(Icons.redo, '重做 (Ctrl+Y)', redo),
+                    _iconButton(Icons.undo, '撤销 (Ctrl+Z)', undo, c),
+                    _iconButton(Icons.redo, '重做 (Ctrl+Y)', redo, c),
+                    _iconButton(Icons.delete_outline, '删除选中 (Del)',
+                        deleteSelected, c),
                     _iconButton(
-                        Icons.delete_outline, '删除选中 (Del)', deleteSelected),
-                    _iconButton(Icons.layers_clear, '清空标注', clearAnnotations),
+                        Icons.layers_clear, '清空标注', clearAnnotations, c),
                   ],
                 ),
               ),
@@ -584,17 +605,18 @@ class InlineEditorState extends State<InlineEditor> {
                 height: 36,
                 child: Row(
                   children: [
-                    const Text(
+                    Text(
                       '就地标注 · Esc 完成并返回选区 · Del 删除选中',
-                      style: TextStyle(color: Colors.white38, fontSize: 10.5),
+                      style: TextStyle(color: c.textFaint, fontSize: 10.5),
                     ),
                     const Spacer(),
-                    _action(Icons.copy, '复制', _copy),
-                    _action(Icons.push_pin_outlined, '置顶', _pin),
-                    _action(Icons.save_outlined, '保存', _save),
-                    _action(Icons.check, '完成', _finish, filled: true),
-                    _action(Icons.arrow_back, '返回', widget.onExit),
-                    _action(Icons.close, '关闭', widget.onClose),
+                    _action(Icons.copy, '复制', _copy, c),
+                    _action(Icons.push_pin_outlined, '置顶', _pin, c),
+                    _action(Icons.save_outlined, '保存', _save, c),
+                    _action(Icons.check, '完成', () => _finish(), c,
+                        filled: true),
+                    _action(Icons.arrow_back, '返回', widget.onExit, c),
+                    _action(Icons.close, '关闭', widget.onClose, c),
                   ],
                 ),
               ),
@@ -605,7 +627,8 @@ class InlineEditorState extends State<InlineEditor> {
     );
   }
 
-  Widget _toolButton(Tool tool, IconData icon, String label) {
+  Widget _toolButton(
+      Tool tool, IconData icon, String label, OverlayColors c) {
     final active = _tool == tool;
     return Padding(
       padding: const EdgeInsets.only(right: 3),
@@ -616,17 +639,19 @@ class InlineEditorState extends State<InlineEditor> {
           width: 45,
           height: 38,
           decoration: BoxDecoration(
-            color: active ? _accent : Colors.white10,
+            color: active ? c.accent : c.chipIdle,
             borderRadius: BorderRadius.circular(7),
           ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: 15, color: active ? Colors.white : Colors.white70),
+              Icon(icon,
+                  size: 15,
+                  color: active ? c.onAccent : c.textMuted),
               Text(label,
                   style: TextStyle(
                       fontSize: 9,
-                      color: active ? Colors.white : Colors.white60)),
+                      color: active ? c.onAccent : c.textFaint)),
             ],
           ),
         ),
@@ -634,7 +659,8 @@ class InlineEditorState extends State<InlineEditor> {
     );
   }
 
-  Widget _iconButton(IconData icon, String tooltip, VoidCallback onTap) =>
+  Widget _iconButton(
+          IconData icon, String tooltip, VoidCallback onTap, OverlayColors c) =>
       SizedBox(
         width: 30,
         height: 34,
@@ -642,12 +668,13 @@ class InlineEditorState extends State<InlineEditor> {
           padding: EdgeInsets.zero,
           tooltip: tooltip,
           onPressed: onTap,
-          icon: Icon(icon, color: Colors.white70, size: 17),
+          icon: Icon(icon, color: c.textMuted, size: 17),
         ),
       );
 
   Widget _action(IconData icon, String label, VoidCallback onTap,
-      {bool filled = false}) =>
+          OverlayColors c,
+          {bool filled = false}) =>
       Padding(
         padding: const EdgeInsets.only(left: 4),
         child: SizedBox(
@@ -657,9 +684,10 @@ class InlineEditorState extends State<InlineEditor> {
             icon: Icon(icon, size: 13),
             label: Text(label),
             style: OutlinedButton.styleFrom(
-              foregroundColor: filled ? Colors.white : Colors.white70,
-              backgroundColor: filled ? _accent : Colors.white10,
-              side: BorderSide(color: filled ? _accent : Colors.white24),
+              foregroundColor: filled ? c.onAccent : c.textMuted,
+              disabledForegroundColor: c.textFaint,
+              backgroundColor: filled ? c.accent : c.chipIdle,
+              side: BorderSide(color: filled ? c.accent : c.border),
               padding: const EdgeInsets.symmetric(horizontal: 8),
               textStyle: const TextStyle(fontSize: 10.5),
             ),

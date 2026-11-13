@@ -4,6 +4,8 @@
     overridden manually; the native title bar follows too
   * "auto copy to clipboard" writes the clipboard on selection confirm and
     keeps the overlay open; with the switch off nothing is written
+  * the capture toolbar AND the inline annotation editor chrome follow the
+    UI theme live (a Windows theme switch repaints the frozen overlay)
   * a display/DPI change notification is handled while an overlay is frozen,
     and the overlay still renders the desktop afterwards
 
@@ -73,6 +75,19 @@ u.PostMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint,
 u.PostMessageW.restype = ctypes.c_int
 u.SetForegroundWindow.argtypes = [ctypes.c_void_p]
 u.BringWindowToTop.argtypes = [ctypes.c_void_p]
+u.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p,
+                           ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                           ctypes.c_int, ctypes.c_uint]
+u.SetWindowPos.restype = ctypes.c_int
+u.GetForegroundWindow.restype = ctypes.c_void_p
+u.GetWindowThreadProcessId.restype = wintypes.DWORD
+u.AttachThreadInput.argtypes = [wintypes.DWORD, wintypes.DWORD,
+                                wintypes.BOOL]
+u.AttachThreadInput.restype = wintypes.BOOL
+k.GetCurrentThreadId.restype = wintypes.DWORD
+u.SetCursorPos.argtypes = [ctypes.c_int, ctypes.c_int]
+u.GetSystemMetrics.argtypes = [ctypes.c_int]
+u.GetSystemMetrics.restype = ctypes.c_int
 u.SwitchToThisWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
 u.GetClipboardSequenceNumber.restype = ctypes.c_uint32
 u.keybd_event.argtypes = [ctypes.c_ubyte, ctypes.c_ubyte,
@@ -83,8 +98,11 @@ dwm.DwmGetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
 HWND_MESSAGE = ctypes.c_void_p((1 << 64) - 3)
 WM_COMMAND, WM_SETTINGCHANGE, WM_DISPLAYCHANGE = 0x0111, 0x001A, 0x007E
 CMD_FULL, CMD_QUIT = 102, 105
-KEYUP, VK_ESCAPE = 0x0002, 0x1B
+KEYUP, VK_ESCAPE, VK_A = 0x0002, 0x1B, 0x41
 DWMWA_USE_IMMERSIVE_DARK_MODE = 20
+HWND_TOPMOST = ctypes.c_void_p((1 << 64) - 1)
+HWND_NOTOPMOST = ctypes.c_void_p((1 << 64) - 2)
+SWP_NOSIZE, SWP_NOMOVE, SWP_NOACTIVATE = 0x0001, 0x0002, 0x0010
 THEME_KEY = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
 THEME_VALUE = "AppsUseLightTheme"
 
@@ -125,6 +143,41 @@ def press_key(vk):
     u.keybd_event(vk, 0, 0, 0)
     time.sleep(0.05)
     u.keybd_event(vk, 0, KEYUP, 0)
+
+
+def force_foreground(hwnd):
+    """Windows refuses SetForegroundWindow from a background process unless
+    it shares an input queue with the current foreground thread (or the user
+    just pressed ALT). Do both so keybd_event actually reaches Flutter."""
+    target = ctypes.c_void_p(hwnd)
+    fg = u.GetForegroundWindow()
+    if fg == hwnd:
+        return True
+    cur_tid = k.GetCurrentThreadId()
+    fg_tid = u.GetWindowThreadProcessId(ctypes.c_void_p(fg), None) if fg else 0
+    attached = False
+    if fg_tid and fg_tid != cur_tid:
+        attached = bool(u.AttachThreadInput(cur_tid, fg_tid, True))
+    # A synthetic ALT press unlocks the foreground-window restriction.
+    u.keybd_event(0x12, 0, 0, 0)  # VK_MENU
+    u.keybd_event(0x12, 0, KEYUP, 0)
+    u.BringWindowToTop(target)
+    u.SetForegroundWindow(target)
+    u.SwitchToThisWindow(target, 1)
+    if attached:
+        u.AttachThreadInput(cur_tid, fg_tid, False)
+    return u.GetForegroundWindow() == hwnd
+
+
+def focus_and_press(hwnd, vk):
+    """keybd_event goes to the FOREGROUND window. A theme broadcast can hand
+    focus to another app, so re-activate the (already topmost) test window
+    before every shortcut."""
+    if not force_foreground(hwnd):
+        print("  [focus] WARNING: foreground window is still another app",
+              flush=True)
+    time.sleep(0.3)
+    press_key(vk)
 
 
 # --------------------------------------------------------------------------
@@ -220,6 +273,50 @@ def launcher_brightness(hwnd):
     return mean_brightness(capture_region(x, y, rw, rh), rw, rh)
 
 
+def screen_dpr():
+    """Physical pixels per logical pixel, from the product's own C ABI."""
+    lib = ctypes.CDLL(DLL)
+    lib.sunshot_screen_info.restype = ctypes.c_void_p
+    lib.sunshot_free_string.argtypes = [ctypes.c_void_p]
+    ptr = lib.sunshot_screen_info()
+    if not ptr:
+        return 1.0
+    raw = ctypes.string_at(ptr).decode("utf-8")
+    lib.sunshot_free_string(ctypes.c_void_p(ptr))
+    return float(json.loads(raw).get("dpr", 1.0))
+
+
+def move_cursor_away():
+    """Keep the pixel loupe clear of the toolbar probe area."""
+    u.SetCursorPos(u.GetSystemMetrics(76) + 1200,
+                   u.GetSystemMetrics(77) + 900)
+    time.sleep(0.4)
+
+
+def overlay_panel_brightness(hwnd, x_logical=12.0, width_logical=420.0):
+    """Average luminance of a strip of the top-left floating toolbar.
+
+    For a full-screen selection both the selection toolbar (474x58 logical)
+    and the inline annotation editor toolbar (690x92 logical) are pinned at
+    logical (8, 8). A strip starting at x=500 logical is covered ONLY by the
+    editor toolbar, which lets a test prove it really is looking at the
+    annotation panel. Light chrome ~250, dark chrome ~40.
+    """
+    rect = RECT()
+    if not u.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
+        return -1.0
+    dpr = screen_dpr()
+    x = rect.left + int(x_logical * dpr)
+    y = rect.top + int(12 * dpr)
+    w = min(int(width_logical * dpr),
+            rect.right - rect.left - int(x_logical * dpr) - int(20 * dpr))
+    h = min(int(36 * dpr),
+            rect.bottom - rect.top - int(20 * dpr))
+    if w <= 0 or h <= 0:
+        return -1.0
+    return mean_brightness(capture_region(x, y, w, h), w, h)
+
+
 def screen_nonblack_ratio():
     x, y = u.GetSystemMetrics(76), u.GetSystemMetrics(77)
     w, h = u.GetSystemMetrics(78), u.GetSystemMetrics(79)
@@ -312,11 +409,21 @@ def open_instance(settings, tag):
           "%s: launcher is visible (startMinimized=false)" % tag)
     u.SwitchToThisWindow(ctypes.c_void_p(main), 1)
     u.BringWindowToTop(ctypes.c_void_p(main))
+    # A background automation process is often refused foreground activation,
+    # so an unrelated window (e.g. a browser) can cover the launcher and its
+    # screenshot would be sampled instead. Pin the TEST window above it for
+    # the duration of the run; close_instance() reverts this.
+    u.SetWindowPos(ctypes.c_void_p(main), HWND_TOPMOST, 0, 0, 0, 0,
+                   SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
     time.sleep(1.2)
     return proc, tmp, tray, main
 
 
 def close_instance(proc, tmp, tray):
+    main = find_window(None, "FLUTTER_RUNNER_WIN32_WINDOW", "Sunshot", proc.pid)
+    if main:
+        u.SetWindowPos(ctypes.c_void_p(main), HWND_NOTOPMOST, 0, 0, 0, 0,
+                       SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
     if tray:
         u.PostMessageW(ctypes.c_void_p(tray), WM_COMMAND, CMD_QUIT, 0)
     time.sleep(1.2)
@@ -357,6 +464,9 @@ def main():
                                "Sunshot System Watcher")),
               "native hidden top-level system watcher exists")
         dark_level = launcher_brightness(main1)
+        print("  [theme] registry=%r titlebar_dark=%r launcher=%.1f" %
+              (read_theme_registry(), titlebar_dark(main1), dark_level),
+              flush=True)
         check(dark_level < 110,
               "following Windows dark theme renders a dark launcher "
               "(luminance %.1f)" % dark_level)
@@ -391,10 +501,66 @@ def main():
             "clipboard written automatically with NO key press")
         check(bool(u.IsWindowVisible(ctypes.c_void_p(main1))),
               "auto copy keeps the overlay open for annotate/pin/save")
-        press_key(VK_ESCAPE)
-        check(wait_until(
+
+        # ---- BUG FIX: floating panels must follow the UI theme -----------
+        # These panels used to be hard-coded dark slate + white text, so the
+        # launcher changed theme while the capture/annotation UI never did.
+        print("\n--- capture / annotation panels follow the theme ---",
+              flush=True)
+        move_cursor_away()  # keep the pixel loupe out of the probe rectangle
+        time.sleep(1.5)  # let the automatic copy's busy flag clear
+        light_selection = overlay_panel_brightness(main1)
+        check(light_selection > 170,
+              "selection toolbar renders LIGHT chrome under Windows light "
+              "(luminance %.1f)" % light_selection)
+
+        focus_and_press(main1, VK_A)  # same callback as the toolbar button
+        time.sleep(4.0)  # full-screen crop + GPU texture upload
+        light_editor = overlay_panel_brightness(main1)
+        check(light_editor > 170,
+              "inline annotation editor renders LIGHT chrome "
+              "(luminance %.1f)" % light_editor)
+
+        # Switch Windows to dark WHILE the frozen overlay is open: both the
+        # editor and (after Esc) the selection toolbar must repaint live.
+        write_theme_registry(0)
+        check(nudge_app("theme"),
+              "WM_SETTINGCHANGE delivered while the overlay is frozen")
+        time.sleep(2.8)
+        dark_editor = overlay_panel_brightness(main1)
+        check(dark_editor < 110,
+              "annotation editor repaints DARK chrome live "
+              "(luminance %.1f)" % dark_editor)
+        check(light_editor - dark_editor > 80,
+              "theme switch is a real editor-panel repaint "
+              "(delta %.1f)" % (light_editor - dark_editor))
+        # x=500 logical is beyond the 474px selection toolbar but INSIDE the
+        # 690px annotation toolbar. A dark reading here proves the editor
+        # chrome itself changed, not just a shared left-hand area.
+        editor_strip = overlay_panel_brightness(main1, 500.0, 150.0)
+        check(editor_strip < 110,
+              "the annotation editor's wide toolbar (not the selection "
+              "toolbar) repaints DARK (luminance %.1f)" % editor_strip)
+
+        focus_and_press(main1, VK_ESCAPE)  # finish annotation, keep overlay
+        # Burning a 3840x2160 annotation layer into the crop is asynchronous;
+        # a second Esc sent while `_busy` is still true would be swallowed.
+        time.sleep(3.5)
+        dark_selection = overlay_panel_brightness(main1)
+        check(dark_selection < 110,
+              "selection toolbar also repaints DARK chrome "
+              "(luminance %.1f)" % dark_selection)
+
+        focus_and_press(main1, VK_ESCAPE)
+        closed = wait_until(
             lambda: not u.IsWindowVisible(ctypes.c_void_p(main1)),
-            8.0, "overlay closes on Esc"), "Esc closes the overlay")
+            5.0, "overlay closes on Esc")
+        if not closed:
+            focus_and_press(main1, VK_ESCAPE)
+            closed = wait_until(
+                lambda: not u.IsWindowVisible(ctypes.c_void_p(main1)),
+                6.0, "overlay closes on retry Esc")
+        check(closed, "Esc closes the overlay")
         close_instance(*first)
         first = None
 
@@ -432,7 +598,7 @@ def main():
         check(ratio > 0.25,
               "overlay still renders the desktop after the notification "
               "(non-black %.1f%%)" % (ratio * 100.0))
-        press_key(VK_ESCAPE)
+        focus_and_press(main2, VK_ESCAPE)
         check(wait_until(
             lambda: not u.IsWindowVisible(ctypes.c_void_p(main2)),
             8.0, "final overlay close"), "final Esc closes the overlay")

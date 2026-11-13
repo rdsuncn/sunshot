@@ -22,7 +22,7 @@
 | 保存 PNG | 输出到 `%USERPROFILE%\Pictures\Sunshot\Sunshot_yyyyMMdd_HHmmss.png` |
 | DPI 缩放适配 | 200% 缩放下框选 400×300（逻辑像素）：**保存的 PNG** 仍是 400×300，不会变成 800×600；**剪贴板**保留 800×600 全分辨率并标注 192 DPI；置顶悬浮窗保持物理像素 1:1 覆盖选区且画面清晰 |
 | **实时** DPI / 分辨率适配 | 原生隐藏顶层窗口监听 `WM_DISPLAYCHANGE` / `WM_DPICHANGED` / `WM_DEVICECHANGE` / `WM_SETTINGCHANGE`，Dart 每秒轮询显示器矩形 + 每屏有效 DPI 指纹。**改缩放、改分辨率、插拔显示器都无需重启**：自动刷新虚拟桌面尺寸、导出缩放比与缓存的主窗口几何；正在截图时会用新尺寸重新冻结画面。主界面「外观与显示」实时展示分辨率 / 缩放 / DPI |
-| 浅色 / 深色主题 | 可**跟随 Windows**（读 `AppsUseLightTheme`，切换即时生效）或手动锁定浅色 / 深色；Flutter 界面与原生沉浸式标题栏同步切换，设置立即保存 |
+| 浅色 / 深色主题 | 可**跟随 Windows**（读 `AppsUseLightTheme`，切换即时生效）或手动锁定浅色 / 深色；**主界面、截图浮层工具条、模式切换、就地标注编辑器、文字输入框、放大镜读数、toast 与选区标签**共用一套主题化调色板，原生沉浸式标题栏同步切换，设置立即保存。浮层面板用高不透明度的浅/深表面保证盖在暗化截图上仍清晰；标注**画笔颜色**（含白 / 黑）不随主题改变 |
 | 单实例启动 | 命名 mutex 保证只运行一个进程；再次启动会立即退出并激活已有实例的主界面、弹出托盘提示，**不会出现第二个托盘图标**，也不会重复注册热键 / 创建第二个 Flutter engine |
 | 托盘常驻 | 托盘图标 + 右键菜单；关闭主窗口只隐藏不退出 |
 
@@ -57,8 +57,9 @@
 │ main.dart → app.dart（状态机：home / selecting）                  │
 │   home.dart        启动面板、常规设置、外观与显示、快捷键录制 UI     │
 │   settings.dart    纯 Dart：设置模型 + JSON 持久化                  │
-│   app_theme.dart   浅/深 ThemeData + 主题化调色板                   │
-│   ui_policy.dart   纯 Dart：主题解析、显示快照、DPI 变化决策        │
+│   app_theme.dart   浅/深 ThemeData + 浮层 OverlayColors 调色板       │
+│   ui_policy.dart   纯 Dart：主题解析、浮层 ARGB 调色板、显示快照、   │
+│                    导出缩放比、DPI 变化决策（可直接单测）           │
 │   hotkeys.dart     纯 Dart：MOD/VK 模型、键码映射、冲突检测         │
 │   hotkey_recorder.dart  组合键录制对话框                           │
 │   selection.dart   冻结画面 + 选区 painter + 工具条 + 单键快捷键    │
@@ -195,14 +196,14 @@ python tools\verify_theme_dpi.py
 - `verify_png_dpi.dart`：`pHYs` 注入不改动任何像素、CRC 正确。
 - `verify_hotkeys.dart`：纯 Dart 校验 MOD/VK 映射、组合键标签、冲突检测、设置 JSON 往返与损坏回退。
 - `verify_magnifier.dart`：纯 Dart 校验放大镜取色、越界裁剪、边缘对齐的放大映射、HEX 格式，以及 `magnifier` 设置的 JSON 往返与旧文件回退。
-- `verify_display_theme.dart`：纯 Dart 校验主题模式解析 / 手动覆盖、两个新设置字段的 JSON 往返与旧文件回退、显示快照比较（分辨率 / 主屏 DPI / 副屏签名）、导出缩放比，以及 `none / refresh / restartCapture` 三种 DPI 变化决策。
+- `verify_display_theme.dart`：纯 Dart 校验主题模式解析 / 手动覆盖、两个新设置字段的 JSON 往返与旧文件回退、显示快照比较（分辨率 / 主屏 DPI / 副屏签名）、导出缩放比、`none / refresh / restartCapture` 三种 DPI 变化决策，以及**浮层浅/深两套调色板**的表面亮度、面板/文字对比度、强调色对比度、不透明度与放大镜底色差异。
 - `verify_clipboard.py`：直接加载交付 DLL，实测剪贴板五种格式、全分辨率尺寸、DPI 元数据与像素逐字节一致（**会覆盖当前剪贴板内容为测试图案**）。
 - `verify_pin_menu.py`：直接加载交付 DLL 启动原生托盘线程并创建置顶窗口，实测浅蓝边框的屏幕像素、右键弹出可见的 `#32768` 菜单、9 个菜单项，以及**菜单在 100ms 置顶 watchdog 运行期间仍排在图片之上**。
 - `verify_behavior.py`：启动真实 `sunshot.exe` 做端到端验证——新 C ABI 导出、启动隐藏在托盘、托盘恢复主界面、**自定义热键 `Ctrl+Alt+F9` 真的能触发截图**、**用 GDI 回读真实屏幕像素，断言截图浮层确实画出了冻结画面（非黑比例 > 25%），且放大镜 hover 后依然不黑**、`A` 进入就地标注后窗口数仍为 1 且第一次 `Esc` 不关闭浮层、第二次才关闭、复制后浮层关闭并回到托盘、剪贴板仍是 3840×2160 + 192 DPI，最后验证**二次启动立即退出且不产生第二个托盘图标**。脚本为子进程使用临时 `APPDATA`，不会改动用户设置；但**会覆盖剪贴板**，且要求运行前没有其它 `sunshot.exe` 实例。
 
-- `verify_theme_dpi.py`：启动真实 `sunshot.exe`，直接读回**屏幕像素**验证：跟随 Windows 深色→浅色切换时同一进程界面亮度从 ~35 变成 ~247 且原生标题栏同步切换（无需重启）、手动锁定浅色能压过系统深色、自动复制开关打开时**不按任何键**剪贴板就被写入且浮层保持打开、开关关闭时确认选区不写剪贴板、以及 `WM_DISPLAYCHANGE` 通知后冻结浮层依然正常渲染。脚本会**临时修改并在 finally 中恢复** `HKCU\...\Personalize\AppsUseLightTheme`，子进程使用临时 `APPDATA`；要求运行前没有其它 `sunshot.exe`，且会覆盖剪贴板。
+- `verify_theme_dpi.py`：启动真实 `sunshot.exe`，直接读回**屏幕像素**验证：跟随 Windows 深色→浅色切换时同一进程界面亮度从 ~35 变成 ~247 且原生标题栏同步切换（无需重启）、手动锁定浅色能压过系统深色、**截图浮层工具条与就地标注编辑器面板也跟随主题**（浅色 ~246 → 深色 ~49；其中 x=500 逻辑像素的采样条只被 690px 宽的标注工具栏覆盖，可区分于 474px 宽的选区工具栏）、自动复制开关打开时**不按任何键**剪贴板就被写入且浮层保持打开、开关关闭时确认选区不写剪贴板、以及 `WM_DISPLAYCHANGE` 通知后冻结浮层依然正常渲染。脚本会**临时修改并在 finally 中恢复** `HKCU\...\Personalize\AppsUseLightTheme`，子进程使用临时 `APPDATA`；要求运行前没有其它 `sunshot.exe`，且会覆盖剪贴板。
 
-> ⚠️ 三点自动化环境说明（都不是软件缺陷）：① 验证进程必须调用 `SetProcessDPIAware()`，否则 200% 缩放下的 `SetCursorPos` 坐标会被虚拟化；② Flutter Windows 引擎消费的是 Pointer 输入消息，在当前非交互自动化会话里 `SendInput` / `mouse_event` / 甚至直接 `PostMessageW(WM_LBUTTONDOWN)` 都**不会**产生任何 Flutter 手势回调（`WM_MOUSEMOVE` / hover 和键盘事件则正常）。因此端到端脚本用 `C/A/P/S/R`、`Enter`、`Esc` 这些**与工具栏按钮共用同一 Dart 回调**的单键快捷方式驱动，放大镜几何另由纯 Dart 脚本覆盖；真实物理鼠标点击不受影响；③ GDI `BitBlt` + `CAPTUREBLT` **可以**读回 overlay 画面。若屏幕回读全黑，那是真实的渲染缺陷而不是「GPU 画面读不回」——`SelectionScreen` 的 `Stack` 曾因一个非 positioned 子项塌陷成 0×0，导致 `CustomPaint` 拿到空画布、只剩 `Scaffold` 黑底，而 `IsWindowVisible()` 依旧为 true。上面那条屏幕像素断言就是为了拦住这类回归。
+> ⚠️ 四点自动化环境说明（都不是软件缺陷）：① 验证进程必须调用 `SetProcessDPIAware()`，否则 200% 缩放下的 `SetCursorPos` 坐标会被虚拟化；② Flutter Windows 引擎消费的是 Pointer 输入消息，在当前非交互自动化会话里 `SendInput` / `mouse_event` / 甚至直接 `PostMessageW(WM_LBUTTONDOWN)` 都**不会**产生任何 Flutter 手势回调（`WM_MOUSEMOVE` / hover 和键盘事件则正常）。因此端到端脚本用 `C/A/P/S/R`、`Enter`、`Esc` 这些**与工具栏按钮共用同一 Dart 回调**的单键快捷方式驱动，放大镜几何另由纯 Dart 脚本覆盖；真实物理鼠标点击不受影响；③ GDI `BitBlt` + `CAPTUREBLT` **可以**读回 overlay 画面。若屏幕回读全黑，那是真实的渲染缺陷而不是「GPU 画面读不回」——`SelectionScreen` 的 `Stack` 曾因一个非 positioned 子项塌陷成 0×0，导致 `CustomPaint` 拿到空画布、只剩 `Scaffold` 黑底，而 `IsWindowVisible()` 依旧为 true。上面那条屏幕像素断言就是为了拦住这类回归；④ 后台自动化进程**无法直接抢到前台窗口**：若屏幕上有其它应用（如浏览器）遮挡，GDI 回读会采到那个窗口而不是 Sunshot，`keybd_event` 也会送错窗口。因此屏幕采样前把测试窗口临时置顶（`SetWindowPos(HWND_TOPMOST)`，退出时撤销），发送窗口快捷键前用 `AttachThreadInput` + 合成 `ALT` 解锁 `SetForegroundWindow` 并重新激活，否则会出现「Esc / A 全部没反应」的假失败。
 
 ---
 

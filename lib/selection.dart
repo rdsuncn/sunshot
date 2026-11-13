@@ -3,13 +3,12 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
 import 'editor.dart';
 import 'magnifier.dart';
 import 'models.dart';
 import 'shot_actions.dart';
 import 'ui_policy.dart';
-
-const Color _accent = Color(0xFF2563EB);
 
 class SelectionScreen extends StatefulWidget {
   final ui.Image frozen;
@@ -65,6 +64,10 @@ class SelectionScreen extends StatefulWidget {
 class _SelectionScreenState extends State<SelectionScreen> {
   static const double _toolbarWidth = 474.0;
   static const double _toolbarHeight = 58.0;
+
+  /// Every floating panel resolves its colours from the effective theme, so a
+  /// Windows theme switch (or a manual override) repaints the overlay live.
+  OverlayColors get _chrome => OverlayColors.of(context);
 
   Size _view = const Size(1, 1);
   double _reportedScale = 0;
@@ -477,6 +480,12 @@ class _SelectionScreenState extends State<SelectionScreen> {
                           // Show the size the exported image will actually
                           // have (logical pixels), not the raw capture size.
                           displaySize: selectionSize,
+                          // CustomPainter has no BuildContext: forward the
+                          // resolved theme colours explicitly.
+                          accent: _chrome.accent,
+                          onAccent: _chrome.onAccent,
+                          labelBackground: _chrome.labelBackground,
+                          hoverFill: _chrome.hoverFill,
                         ),
                         child: const SizedBox.expand(),
                       ),
@@ -518,7 +527,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
                   Positioned(
                     left: 16,
                     top: switchTop,
-                    child: _buildModeSwitch(),
+                    child: _buildModeSwitch(_chrome),
                   ),
                 if (_editing && _cropped != null && selectionLogical != null)
                   Positioned.fill(
@@ -540,12 +549,16 @@ class _SelectionScreenState extends State<SelectionScreen> {
                     ),
                   )
                 else if (_confirmed && selectionLogical != null)
-                  _buildToolbar(selectionLogical),
+                  _buildToolbar(selectionLogical, _chrome),
                 if (_busy && !_editing)
-                  const Positioned.fill(
+                  Positioned.fill(
                     child: ColoredBox(
-                      color: Color(0x33000000),
-                      child: Center(child: CircularProgressIndicator()),
+                      // The busy scrim is functional dimming, not chrome: it
+                      // stays neutral in both themes.
+                      color: const Color(0x33000000),
+                      child: Center(
+                        child: CircularProgressIndicator(color: _chrome.accent),
+                      ),
                     ),
                   ),
               ],
@@ -556,12 +569,16 @@ class _SelectionScreenState extends State<SelectionScreen> {
     );
   }
 
-  Widget _buildModeSwitch() {
+  Widget _buildModeSwitch(OverlayColors c) {
     return Container(
       decoration: BoxDecoration(
-        color: const Color(0xE61B2230),
+        color: c.surface,
         borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: Colors.white24),
+        border: Border.all(color: c.border),
+        boxShadow: [
+          BoxShadow(
+              color: c.shadow, blurRadius: 12, offset: const Offset(0, 3))
+        ],
       ),
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Row(
@@ -571,6 +588,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
             label: '自由框选',
             icon: Icons.crop_free,
             active: !_windowMode,
+            chrome: c,
             onTap: () => setState(() {
               _windowMode = false;
               _reset();
@@ -581,6 +599,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
             label: '窗口选取',
             icon: Icons.window_outlined,
             active: _windowMode,
+            chrome: c,
             onTap: () => setState(() {
               _windowMode = true;
               _reset();
@@ -592,14 +611,14 @@ class _SelectionScreenState extends State<SelectionScreen> {
                     ? 'Esc 取消 · 拖动框选 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
                     : 'Esc 取消 · 拖动框选 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
                 (widget.autoCopyToClipboard ? ' · 已自动复制' : ''),
-            style: const TextStyle(color: Colors.white60, fontSize: 12),
+            style: TextStyle(color: c.textMuted, fontSize: 12),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildToolbar(Rect sel) {
+  Widget _buildToolbar(Rect sel, OverlayColors c) {
     final maxLeft = _view.width - _toolbarWidth > 8.0
         ? _view.width - _toolbarWidth
         : 8.0;
@@ -615,22 +634,40 @@ class _SelectionScreenState extends State<SelectionScreen> {
           width: _toolbarWidth,
           height: _toolbarHeight,
           decoration: BoxDecoration(
-            color: const Color(0xF21B2230),
+            color: c.surface,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: Colors.white24),
-            boxShadow: const [
-              BoxShadow(color: Colors.black54, blurRadius: 18, offset: Offset(0, 6))
+            border: Border.all(color: c.border),
+            boxShadow: [
+              BoxShadow(
+                  color: c.shadow,
+                  blurRadius: 18,
+                  offset: const Offset(0, 6))
             ],
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _ActionButton(icon: Icons.close, label: '关闭', onTap: widget.onClose),
-              _ActionButton(icon: Icons.brush, label: '标注', onTap: _edit),
-              _ActionButton(icon: Icons.save_outlined, label: '保存', onTap: _save),
-              _ActionButton(icon: Icons.refresh, label: '重选', onTap: _reset),
-              _ActionButton(icon: Icons.push_pin_outlined, label: '置顶', onTap: _pin),
-              _ActionButton(icon: Icons.copy, label: '复制', onTap: _copy),
+              _ActionButton(
+                  icon: Icons.close,
+                  label: '关闭',
+                  chrome: c,
+                  onTap: widget.onClose),
+              _ActionButton(
+                  icon: Icons.brush, label: '标注', chrome: c, onTap: _edit),
+              _ActionButton(
+                  icon: Icons.save_outlined,
+                  label: '保存',
+                  chrome: c,
+                  onTap: _save),
+              _ActionButton(
+                  icon: Icons.refresh, label: '重选', chrome: c, onTap: _reset),
+              _ActionButton(
+                  icon: Icons.push_pin_outlined,
+                  label: '置顶',
+                  chrome: c,
+                  onTap: _pin),
+              _ActionButton(
+                  icon: Icons.copy, label: '复制', chrome: c, onTap: () => _copy()),
             ],
           ),
         ),
@@ -643,12 +680,14 @@ class _ModeChip extends StatelessWidget {
   final String label;
   final IconData icon;
   final bool active;
+  final OverlayColors chrome;
   final VoidCallback onTap;
 
   const _ModeChip({
     required this.label,
     required this.icon,
     required this.active,
+    required this.chrome,
     required this.onTap,
   });
 
@@ -660,16 +699,18 @@ class _ModeChip extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
         decoration: BoxDecoration(
-          color: active ? _accent : Colors.white10,
+          color: active ? chrome.accent : chrome.chipIdle,
           borderRadius: BorderRadius.circular(7),
         ),
         child: Row(
           children: [
-            Icon(icon, size: 15, color: active ? Colors.white : Colors.white70),
+            Icon(icon,
+                size: 15,
+                color: active ? chrome.onAccent : chrome.textMuted),
             const SizedBox(width: 6),
             Text(label,
                 style: TextStyle(
-                    color: active ? Colors.white : Colors.white70,
+                    color: active ? chrome.onAccent : chrome.textMuted,
                     fontSize: 12,
                     fontWeight: FontWeight.w600)),
           ],
@@ -682,11 +723,13 @@ class _ModeChip extends StatelessWidget {
 class _ActionButton extends StatelessWidget {
   final IconData icon;
   final String label;
+  final OverlayColors chrome;
   final VoidCallback onTap;
 
   const _ActionButton({
     required this.icon,
     required this.label,
+    required this.chrome,
     required this.onTap,
   });
 
@@ -700,10 +743,10 @@ class _ActionButton extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(icon, size: 19, color: Colors.white),
+            Icon(icon, size: 19, color: chrome.text),
             const SizedBox(height: 3),
             Text(label,
-                style: const TextStyle(color: Colors.white70, fontSize: 11)),
+                style: TextStyle(color: chrome.textMuted, fontSize: 11)),
           ],
         ),
       ),
@@ -718,6 +761,12 @@ class SelectionPainter extends CustomPainter {
   final String? hoveredTitle;
   final bool confirmed;
   final Size? displaySize;
+  /// Theme colours forwarded by SelectionScreen (a CustomPainter has no
+  /// BuildContext of its own).
+  final Color accent;
+  final Color onAccent;
+  final Color labelBackground;
+  final Color hoverFill;
 
   const SelectionPainter({
     required this.frozen,
@@ -726,6 +775,10 @@ class SelectionPainter extends CustomPainter {
     this.hoveredTitle,
     this.confirmed = false,
     this.displaySize,
+    required this.accent,
+    required this.onAccent,
+    required this.labelBackground,
+    required this.hoverFill,
   });
 
   @override
@@ -757,17 +810,17 @@ class SelectionPainter extends CustomPainter {
 
     if (hovered != null && !confirmed) {
       final h = hovered!.intersect(full);
-      canvas.drawRect(h, Paint()..color = const Color(0x222563EB));
+      canvas.drawRect(h, Paint()..color = hoverFill);
       canvas.drawRect(
         h,
         Paint()
-          ..color = _accent
+          ..color = accent
           ..strokeWidth = 3
           ..style = PaintingStyle.stroke,
       );
       if (hoveredTitle != null && hoveredTitle!.isNotEmpty) {
         _label(canvas, hoveredTitle!, h.left + 6, h.top + 6,
-            const Color(0xDD2563EB), Colors.white, 13);
+            labelBackground, onAccent, 13);
       }
     }
 
@@ -776,7 +829,7 @@ class SelectionPainter extends CustomPainter {
       canvas.drawRect(
         c,
         Paint()
-          ..color = _accent
+          ..color = accent
           ..strokeWidth = 2
           ..style = PaintingStyle.stroke,
       );
@@ -794,7 +847,7 @@ class SelectionPainter extends CustomPainter {
           canvas.drawRect(
             Rect.fromCenter(center: corner, width: 8, height: 8),
             Paint()
-              ..color = _accent
+              ..color = accent
               ..strokeWidth = 1.5
               ..style = PaintingStyle.stroke,
           );
@@ -804,7 +857,7 @@ class SelectionPainter extends CustomPainter {
         final text =
             '${displaySize!.width.round()} × ${displaySize!.height.round()}';
         final y = c.top > 34 ? c.top - 28 : c.bottom + 8;
-        _label(canvas, text, c.left, y, const Color(0xE62563EB), Colors.white, 12);
+        _label(canvas, text, c.left, y, labelBackground, onAccent, 12);
       }
     }
   }

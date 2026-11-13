@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import 'ui_policy.dart';
 
-/// Light/dark Material themes plus the small hand-tuned palette used by the
-/// launcher. The capture overlay keeps its own dark chrome (it sits on top of
-/// a dimmed screenshot), so only the launcher follows Windows here.
+/// Light/dark Material themes plus the small hand-tuned palettes used by the
+/// launcher and by the floating capture/annotation chrome. Both follow the
+/// effective Windows theme; the overlay needs its own (more opaque) surfaces
+/// because it is drawn over a dimmed screenshot.
 const Color brandBlue = Color(0xFF2563EB);
 
 class AppThemes {
@@ -64,4 +65,43 @@ extension SunshotPalette on BuildContext {
       ssDark ? const Color(0xFF1E3358) : const Color(0xFFEFF4FF);
   Color get ssError =>
       ssDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C);
+}
+
+/// Theme-aware colours for every panel drawn on top of the frozen screenshot:
+/// the selection toolbar, mode switch, inline annotation editor, pixel loupe
+/// readout and the in-app toast. CustomPainters cannot read `BuildContext`, so
+/// the relevant colours are also forwarded as constructor arguments.
+class OverlayColors {
+  final OverlayPaletteSpec spec;
+
+  const OverlayColors(this.spec);
+
+  static OverlayColors of(BuildContext context) => OverlayColors(
+        OverlayPaletteSpec.forBrightness(
+          Theme.of(context).brightness == Brightness.dark
+              ? UiBrightness.dark
+              : UiBrightness.light,
+        ),
+      );
+
+  Color get surface => Color(spec.surface);
+  Color get surfaceStrong => Color(spec.surfaceStrong);
+  Color get border => Color(spec.border);
+  Color get borderSubtle => Color(spec.borderSubtle);
+  Color get text => Color(spec.text);
+  Color get textMuted => Color(spec.textMuted);
+  Color get textFaint => Color(spec.textFaint);
+  Color get chipIdle => Color(spec.chipIdle);
+  Color get accent => Color(spec.accent);
+  Color get onAccent => Color(spec.onAccent);
+  Color get accentSurface => Color(spec.accentSurface);
+  Color get shadow => Color(spec.shadow);
+  Color get fieldFill => Color(spec.fieldFill);
+  Color get loupeBackdrop => Color(spec.loupeBackdrop);
+
+  /// Badge / size label background: accent with a little transparency.
+  Color get labelBackground => accent.withValues(alpha: 0.90);
+
+  /// Translucent accent used for the hovered-window highlight.
+  Color get hoverFill => accent.withValues(alpha: 0.13);
 }

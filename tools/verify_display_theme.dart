@@ -107,7 +107,49 @@ void main() {
       DisplayReaction.restartCapture,
       'first poll during a capture seeds the watcher');
 
-  // 7. Native record shape used by both ScreenInfo and DisplaySnapshot.
+  // 7. Floating capture/annotation chrome follows the effective theme.
+  //    Every panel (selection toolbar, mode switch, inline editor, pixel
+  //    loupe readout, toast) shares these colours, so both variants must be
+  //    legible: light panel + dark text, dark panel + light text.
+  const lightChrome = OverlayPaletteSpec.light;
+  const darkChrome = OverlayPaletteSpec.dark;
+  check(OverlayPaletteSpec.forBrightness(UiBrightness.light) == lightChrome,
+      'overlay palette resolves to light chrome');
+  check(OverlayPaletteSpec.forBrightness(UiBrightness.dark) == darkChrome,
+      'overlay palette resolves to dark chrome');
+  final lightSurface = argbLuminance(lightChrome.surface);
+  final darkSurface = argbLuminance(darkChrome.surface);
+  check(lightSurface > 230 && darkSurface < 60,
+      'light/dark toolbar surfaces are visibly different '
+      '(${lightSurface.toStringAsFixed(0)} vs '
+      '${darkSurface.toStringAsFixed(0)})');
+  check(lightSurface - darkSurface > 180,
+      'theme switch repaints the overlay chrome '
+      '(delta ${(lightSurface - darkSurface).toStringAsFixed(0)})');
+  for (final entry in <String, OverlayPaletteSpec>{
+    'light': lightChrome,
+    'dark': darkChrome,
+  }.entries) {
+    final p = entry.value;
+    final contrast =
+        (argbLuminance(p.surface) - argbLuminance(p.text)).abs();
+    check(contrast > 120,
+        '${entry.key} overlay: panel/text contrast '
+        '${contrast.toStringAsFixed(0)}');
+    check((argbLuminance(p.accent) - argbLuminance(p.onAccent)).abs() > 90,
+        '${entry.key} overlay: accent/onAccent contrast is readable');
+    check(argbAlpha(p.surface) >= 230,
+        '${entry.key} overlay: panel is opaque enough over a dimmed screen');
+    check(argbAlpha(p.surfaceStrong) >= 230,
+        '${entry.key} overlay: toast / text field is opaque enough');
+    check(p.border != p.borderSubtle && p.text != p.textMuted,
+        '${entry.key} overlay: borders and text tiers are distinct');
+  }
+  check(argbLuminance(lightChrome.loupeBackdrop) >
+          argbLuminance(darkChrome.loupeBackdrop) + 100,
+      'loupe empty-area backdrop follows the theme');
+
+  // 8. Native record shape used by both ScreenInfo and DisplaySnapshot.
   final nativeRecord = (
     x: -1920,
     y: 0,

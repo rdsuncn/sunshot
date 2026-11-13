@@ -93,3 +93,96 @@ DisplayReaction classifyDisplayChange(
       ? DisplayReaction.restartCapture
       : DisplayReaction.refresh;
 }
+
+/// Pure-Dart ARGB values for the floating capture/annotation chrome.
+///
+/// These panels sit on top of a dimmed screenshot, so they need their own
+/// palette rather than the launcher's `ThemeData` surfaces — but they MUST
+/// still follow the effective light/dark theme. Keeping the raw integers here
+/// (instead of `dart:ui.Color`) lets `tools/verify_display_theme.dart` assert
+/// the contrast of both variants without starting a Flutter engine.
+class OverlayPaletteSpec {
+  /// Toolbar / info-box background (slightly translucent).
+  final int surface;
+
+  /// Opaque-ish background for text fields and toasts.
+  final int surfaceStrong;
+  final int border;
+  final int borderSubtle;
+  final int text;
+  final int textMuted;
+  final int textFaint;
+  final int chipIdle;
+  final int accent;
+  final int onAccent;
+  final int accentSurface;
+  final int shadow;
+  final int fieldFill;
+  /// Empty-area background behind the magnified pixels.
+  final int loupeBackdrop;
+
+  const OverlayPaletteSpec({
+    required this.surface,
+    required this.surfaceStrong,
+    required this.border,
+    required this.borderSubtle,
+    required this.text,
+    required this.textMuted,
+    required this.textFaint,
+    required this.chipIdle,
+    required this.accent,
+    required this.onAccent,
+    required this.accentSurface,
+    required this.shadow,
+    required this.fieldFill,
+    required this.loupeBackdrop,
+  });
+
+  factory OverlayPaletteSpec.forBrightness(UiBrightness brightness) =>
+      brightness == UiBrightness.dark ? dark : light;
+
+  static const light = OverlayPaletteSpec(
+    surface: 0xF6FFFFFF,
+    surfaceStrong: 0xFFF8FAFD,
+    border: 0x330F172A,
+    borderSubtle: 0x1F0F172A,
+    text: 0xFF1E293B,
+    textMuted: 0xFF475569,
+    textFaint: 0xFF64748B,
+    chipIdle: 0x140F172A,
+    accent: 0xFF2563EB,
+    onAccent: 0xFFFFFFFF,
+    accentSurface: 0xFFEFF4FF,
+    shadow: 0x33000000,
+    fieldFill: 0x0D0F172A,
+    loupeBackdrop: 0xFFE8EDF5,
+  );
+
+  static const dark = OverlayPaletteSpec(
+    surface: 0xF21B2230,
+    surfaceStrong: 0xF815202C,
+    border: 0x3DFFFFFF,
+    borderSubtle: 0x1FFFFFFF,
+    text: 0xFFFFFFFF,
+    textMuted: 0xB3FFFFFF,
+    textFaint: 0x99FFFFFF,
+    chipIdle: 0x1AFFFFFF,
+    accent: 0xFF7CAAFF,
+    onAccent: 0xFF0B1626,
+    accentSurface: 0xFF1E3358,
+    shadow: 0x59000000,
+    fieldFill: 0x1AFFFFFF,
+    loupeBackdrop: 0xFF101720,
+  );
+}
+
+/// Relative luminance of a packed ARGB colour (0..255). Used by the pure-Dart
+/// regression to prove the two palettes are actually different and readable.
+double argbLuminance(int argb) {
+  final r = (argb >> 16) & 0xFF;
+  final g = (argb >> 8) & 0xFF;
+  final b = argb & 0xFF;
+  return r * 0.299 + g * 0.587 + b * 0.114;
+}
+
+int argbAlpha(int argb) => (argb >> 24) & 0xFF;

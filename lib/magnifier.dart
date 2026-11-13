@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'loupe_math.dart';
 
 /// A Snipaste-style loupe that follows the cursor while picking a region:
@@ -46,6 +47,7 @@ class PixelLoupe extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final c = OverlayColors.of(context);
     // Zoom is relative to what the user sees, so one captured physical pixel
     // occupies `zoom * sx` logical pixels in the loupe (8x at 100% DPI means
     // 8 logical px; at 200% DPI the same physical pixel is 4 logical px).
@@ -105,12 +107,12 @@ class PixelLoupe extends StatelessWidget {
             Container(
               width: boxSize,
               height: boxSize,
-              decoration: const BoxDecoration(
+              decoration: BoxDecoration(
                 boxShadow: [
                   BoxShadow(
-                      color: Colors.black54,
+                      color: c.shadow,
                       blurRadius: 10,
-                      offset: Offset(0, 4))
+                      offset: const Offset(0, 4))
                 ],
               ),
               child: ClipRRect(
@@ -122,6 +124,8 @@ class PixelLoupe extends StatelessWidget {
                     destination: destination,
                     cellX: cellX,
                     cellY: cellY,
+                    backdrop: c.loupeBackdrop,
+                    border: c.accent,
                   ),
                   size: const Size(boxSize, boxSize),
                 ),
@@ -133,17 +137,23 @@ class PixelLoupe extends StatelessWidget {
               height: infoHeight,
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
               decoration: BoxDecoration(
-                color: const Color(0xF21B2230),
+                color: c.surface,
                 borderRadius: BorderRadius.circular(6),
-                border: Border.all(color: Colors.white24),
+                border: Border.all(color: c.border),
+                boxShadow: [
+                  BoxShadow(
+                      color: c.shadow,
+                      blurRadius: 10,
+                      offset: const Offset(0, 4))
+                ],
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
-                  _infoLine(coordinate),
-                  _infoLine(colorText),
-                  _infoLine(sizeText),
+                  _infoLine(coordinate, c.text),
+                  _infoLine(colorText, c.textMuted),
+                  _infoLine(sizeText, c.textFaint),
                 ],
               ),
             ),
@@ -153,15 +163,15 @@ class PixelLoupe extends StatelessWidget {
     );
   }
 
-  Widget _infoLine(String text) => Text(
+  Widget _infoLine(String text, Color color) => Text(
         text,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
-        style: const TextStyle(
-            color: Colors.white,
+        style: TextStyle(
+            color: color,
             fontSize: 10.5,
             fontWeight: FontWeight.w600,
-            fontFeatures: [FontFeature.tabularFigures()]),
+            fontFeatures: const [FontFeature.tabularFigures()]),
       );
 }
 
@@ -171,6 +181,9 @@ class PixelLoupePainter extends CustomPainter {
   final Rect destination;
   final double cellX;
   final double cellY;
+  /// Theme colours forwarded by PixelLoupe (a CustomPainter has no context).
+  final Color backdrop;
+  final Color border;
 
   const PixelLoupePainter({
     required this.image,
@@ -178,12 +191,13 @@ class PixelLoupePainter extends CustomPainter {
     required this.destination,
     required this.cellX,
     required this.cellY,
+    required this.backdrop,
+    required this.border,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawRect(
-        Offset.zero & size, Paint()..color = const Color(0xFF101720));
+    canvas.drawRect(Offset.zero & size, Paint()..color = backdrop);
     if (!source.isEmpty && !destination.isEmpty) {
       canvas.drawImageRect(
         image,
@@ -241,7 +255,7 @@ class PixelLoupePainter extends CustomPainter {
     canvas.drawRect(
       Offset.zero & size,
       Paint()
-        ..color = const Color(0xFF9AD5FF)
+        ..color = border
         ..strokeWidth = 2
         ..style = PaintingStyle.stroke,
     );
