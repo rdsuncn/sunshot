@@ -7,6 +7,7 @@ import 'editor.dart';
 import 'magnifier.dart';
 import 'models.dart';
 import 'shot_actions.dart';
+import 'ui_policy.dart';
 
 const Color _accent = Color(0xFF2563EB);
 
@@ -23,6 +24,10 @@ class SelectionScreen extends StatefulWidget {
   /// overlay dismisses itself and returns straight to the tray.
   final VoidCallback onCopyDone;
   final bool copyClosesWindow;
+  /// Writes the confirmed selection to the clipboard automatically, without
+  /// waiting for Enter / the toolbar. The overlay stays open so the other
+  /// actions remain available.
+  final bool autoCopyToClipboard;
   /// Enables the cursor-following pixel loupe.
   final bool showMagnifier;
   /// Raw straight-RGBA pixels of the frozen screen, used by the loupe's
@@ -45,6 +50,7 @@ class SelectionScreen extends StatefulWidget {
     required this.onPinnedDone,
     required this.onCopyDone,
     required this.copyClosesWindow,
+    required this.autoCopyToClipboard,
     required this.showMagnifier,
     required this.pixels,
     required this.onPinned,
@@ -67,6 +73,9 @@ class _SelectionScreenState extends State<SelectionScreen> {
   bool _confirmed = false;
   bool _busy = false;
   bool _editing = false;
+  /// Fingerprint of the selection that has already been auto-copied, so a
+  /// rebuild / hover does not trigger repeated clipboard writes.
+  String? _autoCopyKey;
   late bool _windowMode;
   WindowEntry? _hovered;
   ui.Image? _cropped;
@@ -98,6 +107,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
           _selection = widget.screen.rect;
           _confirmed = true;
         });
+        _maybeAutoCopy();
       });
     }
   }
@@ -120,6 +130,23 @@ class _SelectionScreenState extends State<SelectionScreen> {
   void _clearCrop() {
     _cropped = null;
     _annotated = null;
+  }
+
+  /// One automatic clipboard write per distinct selection. Runs in a post
+  /// frame callback so it never calls setState from inside a build/layout.
+  void _maybeAutoCopy() {
+    if (!widget.autoCopyToClipboard || !_confirmed || _busy || _editing) return;
+    final s = _selection;
+    if (s == null || s.width < 6 || s.height < 6) return;
+    final key = '${s.left.round()},${s.top.round()},'
+        '${s.width.round()},${s.height.round()},${_annotated == null ? 0 : 1}';
+    if (_autoCopyKey == key) return;
+    _autoCopyKey = key;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _confirmed && !_busy && !_editing) {
+        _copy(automatic: true);
+      }
+    });
   }
 
   void _updateCursor(Offset local) {
@@ -155,6 +182,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
       return;
     }
     setState(() => _confirmed = true);
+    _maybeAutoCopy();
   }
 
   void _onTap(Offset local) {
@@ -166,6 +194,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
         _confirmed = true;
         _clearCrop();
       });
+      _maybeAutoCopy();
     }
   }
 
@@ -198,6 +227,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
       _confirmed = false;
       _dragStart = null;
       _editing = false;
+      _autoCopyKey = null;
       _clearCrop();
     });
   }
@@ -221,13 +251,18 @@ class _SelectionScreenState extends State<SelectionScreen> {
     }
   }
 
-  void _copy() => _run((image) async {
+  void _copy({bool automatic = false}) => _run((image) async {
         final ok = await ShotActions.copy(image);
         if (!ok) {
           widget.onToast('复制失败');
           return;
         }
-        if (widget.copyClosesWindow) {
+        if (automatic) {
+          // An automatic copy must NOT dismiss the overlay: the user still
+          // needs the toolbar to annotate / pin / save. Only the explicit
+          // Enter / "复制" action honours `copyClosesWindow`.
+          widget.onToast('已自动复制图片到剪贴板');
+        } else if (widget.copyClosesWindow) {
           // The overlay is gone a moment later; app.dart shows a tray balloon
           // instead of an invisible in-window toast.
           widget.onCopyDone();
@@ -273,7 +308,11 @@ class _SelectionScreenState extends State<SelectionScreen> {
       _annotated = image;
       _cropped = image;
       _editing = false;
+      _autoCopyKey = null;
     });
+    // When auto-copy is on, push the ANNOTATED result as well, not just the
+    // original crop (the key includes the annotation state).
+    _maybeAutoCopy();
   }
 
   bool get _modifiersHeld {
@@ -378,7 +417,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
             // The overlay is laid out in logical pixels while `screen.w` is
             // physical. This ratio is the authoritative DPI factor; report it
             // once per change so exported images are sized as selected.
-            final scale = (_view.width / widget.screen.w).clamp(0.05, 1.0);
+            final scale = layoutExportScale(_view.width, widget.screen.w);
             if ((scale - _reportedScale).abs() > 0.0005) {
               _reportedScale = scale;
               final value = scale.toDouble();
@@ -549,9 +588,10 @@ class _SelectionScreenState extends State<SelectionScreen> {
           ),
           const SizedBox(width: 12),
           Text(
-            widget.copyClosesWindow
-                ? 'Esc 取消 · 拖动框选 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
-                : 'Esc 取消 · 拖动框选 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选',
+            (widget.copyClosesWindow
+                    ? 'Esc 取消 · 拖动框选 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
+                    : 'Esc 取消 · 拖动框选 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
+                (widget.autoCopyToClipboard ? ' · 已自动复制' : ''),
             style: const TextStyle(color: Colors.white60, fontSize: 12),
           ),
         ],

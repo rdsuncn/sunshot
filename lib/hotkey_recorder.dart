@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'app_theme.dart';
 import 'hotkeys.dart';
 
 /// Opens the "press a key combination" recorder. Returns null when cancelled,
@@ -126,27 +127,25 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text('当前：${widget.current}',
-                  style: const TextStyle(fontSize: 12, color: Color(0xFF64748B))),
+                  style: TextStyle(fontSize: 12, color: context.ssMuted)),
               const SizedBox(height: 14),
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFEFF4FF),
+                  color: context.ssAccentSurface,
                   borderRadius: BorderRadius.circular(10),
                   border: Border.all(
-                      color: _error
-                          ? const Color(0xFFEF4444)
-                          : const Color(0xFF2563EB),
+                      color: _error ? context.ssError : context.ssAccent,
                       width: 1.5),
                 ),
                 child: Text(
                   _pressed.isEmpty ? '等待按键…' : _pressed,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
+                  style: TextStyle(
                     fontSize: 18,
                     fontWeight: FontWeight.w700,
-                    color: Color(0xFF1E3A8A),
+                    color: context.ssAccentInk,
                   ),
                 ),
               ),
@@ -155,16 +154,14 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
                 _hint,
                 style: TextStyle(
                   fontSize: 12,
-                  color: _error
-                      ? const Color(0xFFB91C1C)
-                      : const Color(0xFF475569),
+                  color: _error ? context.ssError : context.ssText,
                 ),
               ),
               const SizedBox(height: 6),
-              const Text(
+              Text(
                 '支持 A–Z、0–9、F1–F12、Print Screen、方向键等；'
                 '单独按 Esc 取消，带修饰键的 Esc 可设为快捷键。',
-                style: TextStyle(fontSize: 10.5, color: Color(0xFF94A3B8)),
+                style: TextStyle(fontSize: 10.5, color: context.ssFaint),
               ),
             ],
           ),

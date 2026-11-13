@@ -1,14 +1,19 @@
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'hotkey_recorder.dart';
 import 'hotkeys.dart';
 import 'settings.dart';
-
-const Color _accent = Color(0xFF2563EB);
+import 'ui_policy.dart';
 
 class HomeScreen extends StatelessWidget {
   final bool nativeReady;
   final AppSettings settings;
+  /// Live virtual-desktop metrics. Refreshed whenever Windows changes the
+  /// resolution, a monitor is added or the DPI scaling is adjusted.
+  final DisplaySnapshot display;
+  /// True when Windows currently asks apps to use a dark theme.
+  final bool systemIsDark;
   final ValueChanged<AppSettings> onSettingsChanged;
   final ValueChanged<String> onCapture;
   final VoidCallback onHide;
@@ -18,6 +23,8 @@ class HomeScreen extends StatelessWidget {
     super.key,
     required this.nativeReady,
     required this.settings,
+    required this.display,
+    required this.systemIsDark,
     required this.onSettingsChanged,
     required this.onCapture,
     required this.onHide,
@@ -43,19 +50,19 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF6F8FC),
+      backgroundColor: context.ssBackground,
       body: Column(
         children: [
-          _buildHeader(),
+          _buildHeader(context),
           Expanded(
             child: ListView(
               padding: const EdgeInsets.all(18),
               children: [
-                const _SectionTitle('开始截图'),
+                _SectionTitle('开始截图'),
                 const SizedBox(height: 12),
                 _ActionCard(
                   icon: Icons.crop_free,
-                  color: _accent,
+                  color: const Color(0xFF2563EB),
                   title: '区域截图',
                   subtitle: '冻结屏幕后自由拖动框选',
                   hotkey: settings.hotkeys[0].label,
@@ -80,81 +87,112 @@ class HomeScreen extends StatelessWidget {
                   onTap: () => onCapture('full'),
                 ),
                 const SizedBox(height: 20),
-                const _SectionTitle('常规设置'),
+                _SectionTitle('常规设置'),
                 const SizedBox(height: 10),
                 _SettingsCard(children: [
                   SwitchListTile(
                     value: settings.startMinimized,
                     onChanged: (v) => onSettingsChanged(
                         settings.copyWith(startMinimized: v)),
-                    secondary: const Icon(Icons.minimize,
-                        color: _accent, size: 20),
+                    secondary: Icon(Icons.minimize,
+                        color: context.ssAccent, size: 20),
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    title: const Text('启动时最小化到托盘',
+                    title: Text('启动时最小化到托盘',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
                       '启动后不弹出主窗口，只在托盘常驻；左键图标可随时打开',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
-                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  Divider(height: 1, indent: 14, endIndent: 14),
                   SwitchListTile(
                     value: settings.copyClosesWindow,
                     onChanged: (v) => onSettingsChanged(
                         settings.copyWith(copyClosesWindow: v)),
-                    secondary: const Icon(Icons.content_paste_go,
-                        color: _accent, size: 20),
+                    secondary: Icon(Icons.content_paste_go,
+                        color: context.ssAccent, size: 20),
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    title: const Text('复制后自动关闭浮层',
+                    title: Text('复制后自动关闭浮层',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
                       '点「复制」或按 Enter 后立即关闭截图窗口并回到托盘',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
-                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
+                    value: settings.autoCopyToClipboard,
+                    onChanged: (v) => onSettingsChanged(
+                        settings.copyWith(autoCopyToClipboard: v)),
+                    secondary: Icon(Icons.auto_awesome,
+                        color: context.ssAccent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: Text('框选完成自动复制到剪贴板',
+                        style: TextStyle(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      '选区一确认就写入剪贴板，无需再按 Enter；浮层保留，可继续标注 / 置顶 / 保存',
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 14, endIndent: 14),
                   SwitchListTile(
                     value: settings.clipboardFullResolution,
                     onChanged: (v) => onSettingsChanged(
                         settings.copyWith(clipboardFullResolution: v)),
-                    secondary: const Icon(Icons.high_quality,
-                        color: _accent, size: 20),
+                    secondary: Icon(Icons.high_quality,
+                        color: context.ssAccent, size: 20),
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    title: const Text('剪贴板保留原始分辨率',
+                    title: Text('剪贴板保留原始分辨率',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
                       '高 DPI 下不缩小、写入 DPI 信息，粘贴文字更清晰；'
                       '若粘贴后图片偏大，关闭此项改为按屏幕尺寸复制',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
-                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  Divider(height: 1, indent: 14, endIndent: 14),
                   SwitchListTile(
                     value: settings.magnifier,
                     onChanged: (v) =>
                         onSettingsChanged(settings.copyWith(magnifier: v)),
-                    secondary: const Icon(Icons.zoom_in,
-                        color: _accent, size: 20),
+                    secondary:
+                        Icon(Icons.zoom_in, color: context.ssAccent, size: 20),
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    title: const Text('区域截图显示放大镜',
+                    title: Text('区域截图显示放大镜',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
                       '鼠标移动时放大屏幕像素，十字准星定位，'
                       '并显示坐标、RGB 色值与选区尺寸',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
                 ]),
                 const SizedBox(height: 20),
-                const _SectionTitle('自定义快捷键'),
+                _SectionTitle('外观与显示'),
+                const SizedBox(height: 10),
+                _buildAppearanceCard(context),
+                const SizedBox(height: 20),
+                _SectionTitle('自定义快捷键'),
                 const SizedBox(height: 10),
                 _SettingsCard(children: [
                   for (var i = 0; i < hotkeyActionNames.length; i++) ...[
@@ -167,35 +205,37 @@ class HomeScreen extends StatelessWidget {
                           _replaceHotkey(i, HotkeyBinding.disabled),
                     ),
                     if (i < hotkeyActionNames.length - 1)
-                      const Divider(height: 1, indent: 14, endIndent: 14),
+                      Divider(height: 1, indent: 14, endIndent: 14),
                   ],
-                  const Divider(height: 1, indent: 14, endIndent: 14),
+                  Divider(height: 1, indent: 14, endIndent: 14),
                   SwitchListTile(
                     value: settings.printScreenHotkey,
                     onChanged: (v) => onSettingsChanged(
                         settings.copyWith(printScreenHotkey: v)),
-                    secondary: const Icon(Icons.keyboard,
-                        color: _accent, size: 20),
+                    secondary: Icon(Icons.keyboard,
+                        color: context.ssAccent, size: 20),
                     contentPadding:
                         const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                    title: const Text('PrintScreen 触发区域截图',
+                    title: Text('PrintScreen 触发区域截图',
                         style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w600)),
-                    subtitle: const Text(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
                       '系统「截图工具」可能已占用该键，占用时会提示',
-                      style: TextStyle(fontSize: 10.5, color: Color(0xFF64748B)),
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
                   Padding(
                     padding: const EdgeInsets.fromLTRB(14, 4, 14, 12),
                     child: Row(
                       children: [
-                        const Expanded(
+                        Expanded(
                           child: Text(
                             '点击热键按钮后直接按下组合键，至少带一个 Ctrl / Alt / Shift / Win；'
                             '设置会立即生效并保存到本机。',
                             style: TextStyle(
-                                fontSize: 10, color: Color(0xFF94A3B8)),
+                                fontSize: 10, color: context.ssFaint),
                           ),
                         ),
                         TextButton.icon(
@@ -212,41 +252,141 @@ class HomeScreen extends StatelessWidget {
                   ),
                 ]),
                 const SizedBox(height: 20),
-                const _SectionTitle('功能'),
+                _SectionTitle('功能'),
                 const SizedBox(height: 10),
-                _SettingsCard(children: const [
-                  Padding(
-                    padding: EdgeInsets.all(14),
-                    child: Column(
-                      children: [
-                        _FeatureRow(Icons.copy, '复制到剪切板',
-                            '无损 PNG + DIB 位图，附带 DPI 信息，高清粘贴'),
-                        Divider(height: 16),
-                        _FeatureRow(Icons.push_pin_outlined, '置顶悬浮',
-                            '浅蓝边框、单实例托盘，可拖动 / 滚轮缩放 / 右键菜单'),
-                        Divider(height: 16),
-                        _FeatureRow(Icons.brush, '文字与线框标注',
-                            '直接在选区里标注，不打开新窗口；文字、矩形、箭头、画笔'),
-                        Divider(height: 16),
-                        _FeatureRow(Icons.zoom_in, '像素放大镜',
-                            '跟随鼠标放大屏幕，十字准星与取色信息'),
-                        Divider(height: 16),
-                        _FeatureRow(Icons.save_outlined, '保存 PNG',
-                            '输出到 图片 / Sunshot 目录（逻辑尺寸）'),
-                      ],
-                    ),
-                  ),
-                ]),
+                _buildFeatureCard(context),
               ],
             ),
           ),
-          _buildFooter(),
+          _buildFooter(context),
         ],
       ),
     );
   }
 
-  Widget _buildHeader() {
+  Widget _buildAppearanceCard(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return _SettingsCard(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 6),
+        child: Row(
+          children: [
+            Icon(Icons.palette_outlined, color: context.ssAccent, size: 18),
+            const SizedBox(width: 10),
+            Text('界面主题',
+                style: TextStyle(
+                    color: context.ssText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600)),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
+        child: SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<AppThemeMode>(
+            segments: const [
+              ButtonSegment<AppThemeMode>(
+                  value: AppThemeMode.system,
+                  label: Text('跟随 Windows', style: TextStyle(fontSize: 10.5))),
+              ButtonSegment<AppThemeMode>(
+                  value: AppThemeMode.light,
+                  label: Text('浅色', style: TextStyle(fontSize: 10.5))),
+              ButtonSegment<AppThemeMode>(
+                  value: AppThemeMode.dark,
+                  label: Text('深色', style: TextStyle(fontSize: 10.5))),
+            ],
+            selected: <AppThemeMode>{settings.themeMode},
+            showSelectedIcon: false,
+            style: SegmentedButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+              side: BorderSide(color: context.ssBorder),
+            ),
+            onSelectionChanged: (selection) => onSettingsChanged(
+                settings.copyWith(themeMode: selection.first)),
+          ),
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 8, 14, 12),
+        child: Text(
+          '当前 Windows 主题：${systemIsDark ? '深色' : '浅色'}；'
+          '选择「跟随 Windows」后切换系统主题会立即生效，无需重启。',
+          style: TextStyle(fontSize: 10.5, color: context.ssMuted),
+        ),
+      ),
+      Divider(height: 1, indent: 14, endIndent: 14),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+        child: Row(
+          children: [
+            Icon(Icons.monitor_outlined, color: context.ssAccent, size: 18),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('虚拟桌面 ${display.resolutionLabel}',
+                      style: TextStyle(
+                          color: context.ssText,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 3),
+                  Text(
+                    '缩放 ${display.scaleLabel} · ${display.dpiLabel} · '
+                    '渲染 DPR ${dpr.toStringAsFixed(2)}× · 实时适配',
+                    style:
+                        TextStyle(fontSize: 10.5, color: context.ssMuted),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
+        child: Text(
+          '修改分辨率、DPI 缩放或插拔显示器后会自动重新测量；'
+          '正在截图时会用新尺寸重新冻结画面。',
+          style: TextStyle(fontSize: 10.5, color: context.ssFaint),
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildFeatureCard(BuildContext context) {
+    return _SettingsCard(children: [
+      Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          children: [
+            _FeatureRow(Icons.copy, '复制到剪切板',
+                '无损 PNG + DIB 位图，附带 DPI 信息，高清粘贴'),
+            Divider(height: 16, color: context.ssBorder),
+            _FeatureRow(Icons.bolt, '自动复制到剪贴板',
+                '可在「常规设置」开启，框选完成即写入，无需按 Enter'),
+            Divider(height: 16, color: context.ssBorder),
+            _FeatureRow(Icons.push_pin_outlined, '置顶悬浮',
+                '浅蓝边框、单实例托盘，可拖动 / 滚轮缩放 / 右键菜单'),
+            Divider(height: 16, color: context.ssBorder),
+            _FeatureRow(Icons.brush, '文字与线框标注',
+                '直接在选区里标注，不打开新窗口；文字、矩形、箭头、画笔'),
+            Divider(height: 16, color: context.ssBorder),
+            _FeatureRow(Icons.zoom_in, '像素放大镜',
+                '跟随鼠标放大屏幕，十字准星与取色信息'),
+            Divider(height: 16, color: context.ssBorder),
+            _FeatureRow(Icons.save_outlined, '保存 PNG',
+                '输出到 图片 / Sunshot 目录（逻辑尺寸）'),
+          ],
+        ),
+      ),
+    ]);
+  }
+
+  Widget _buildHeader(BuildContext context) {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
@@ -317,12 +457,12 @@ class HomeScreen extends StatelessWidget {
     );
   }
 
-  Widget _buildFooter() {
+  Widget _buildFooter(BuildContext context) {
     return Container(
       padding: const EdgeInsets.fromLTRB(18, 10, 18, 14),
-      decoration: const BoxDecoration(
-        color: Colors.white,
-        border: Border(top: BorderSide(color: Color(0xFFE2E8F0))),
+      decoration: BoxDecoration(
+        color: context.ssSurface,
+        border: Border(top: BorderSide(color: context.ssBorder)),
       ),
       child: Row(
         children: [
@@ -354,10 +494,10 @@ class _SectionTitle extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Text(
         text,
-        style: const TextStyle(
+        style: TextStyle(
             fontSize: 13,
             fontWeight: FontWeight.w700,
-            color: Color(0xFF334155)),
+            color: context.ssSection),
       );
 }
 
@@ -368,7 +508,12 @@ class _SettingsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Card(
         elevation: 0,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        color: context.ssSurface,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(color: context.ssBorder),
+        ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -398,20 +543,22 @@ class _HotkeyRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
       child: Row(
         children: [
-          const Icon(Icons.keyboard_command_key, color: _accent, size: 18),
+          Icon(Icons.keyboard_command_key, color: context.ssAccent, size: 18),
           const SizedBox(width: 10),
           SizedBox(
             width: 76,
             child: Text(action,
-                style: const TextStyle(
-                    fontSize: 12, fontWeight: FontWeight.w600)),
+                style: TextStyle(
+                    color: context.ssText,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600)),
           ),
           const Spacer(),
           OutlinedButton(
             onPressed: onRecord,
             style: OutlinedButton.styleFrom(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              side: const BorderSide(color: Color(0xFFCBD5E1)),
+              side: BorderSide(color: context.ssBorder),
               textStyle: const TextStyle(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -456,9 +603,11 @@ class _ActionCard extends StatelessWidget {
       borderRadius: BorderRadius.circular(12),
       child: Card(
         elevation: 0,
+        color: context.ssSurface,
+        surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
-            side: const BorderSide(color: Color(0xFFE2E8F0))),
+            side: BorderSide(color: context.ssBorder)),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
           child: Row(
@@ -478,12 +627,14 @@ class _ActionCard extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(title,
-                        style: const TextStyle(
-                            fontSize: 14, fontWeight: FontWeight.w700)),
+                        style: TextStyle(
+                            color: context.ssText,
+                            fontSize: 14,
+                            fontWeight: FontWeight.w700)),
                     const SizedBox(height: 3),
                     Text(subtitle,
-                        style: const TextStyle(
-                            fontSize: 11, color: Color(0xFF64748B))),
+                        style: TextStyle(
+                            fontSize: 11, color: context.ssMuted)),
                   ],
                 ),
               ),
@@ -491,14 +642,14 @@ class _ActionCard extends StatelessWidget {
                 padding:
                     const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                 decoration: BoxDecoration(
-                  color: const Color(0xFFF1F5F9),
+                  color: context.ssChip,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Text(hotkey,
-                    style: const TextStyle(
+                    style: TextStyle(
                         fontSize: 10,
-                        color: Color(0xFF475569),
-                        fontFeatures: [FontFeature.tabularFigures()])),
+                        color: context.ssChipText,
+                        fontFeatures: const [FontFeature.tabularFigures()])),
               ),
             ],
           ),
@@ -519,18 +670,20 @@ class _FeatureRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return Row(
       children: [
-        Icon(icon, size: 17, color: _accent),
+        Icon(icon, size: 17, color: context.ssAccent),
         const SizedBox(width: 10),
         Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(title,
-                  style: const TextStyle(
-                      fontSize: 12, fontWeight: FontWeight.w600)),
+                  style: TextStyle(
+                      color: context.ssText,
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600)),
               Text(subtitle,
-                  style: const TextStyle(
-                      fontSize: 10.5, color: Color(0xFF64748B))),
+                  style:
+                      TextStyle(fontSize: 10.5, color: context.ssMuted)),
             ],
           ),
         ),

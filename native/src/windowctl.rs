@@ -17,7 +17,13 @@ const HWND_NOTOPMOST: isize = -2;
 struct SavedState {
     style: isize,
     ex_style: isize,
+    /// Launcher geometry in physical pixels at the DPI that was active when
+    /// we entered overlay mode. `show_normal()` restores this rectangle.
     rect: RECT,
+    /// Same rectangle in DPI-independent logical pixels, so a display/DPI
+    /// change can recompute `rect` instead of restoring a stale, wrongly
+    /// sized launcher (the old reason a restart was needed).
+    logical: (f64, f64, f64, f64),
 }
 
 static SAVED: OnceLock<Mutex<Option<SavedState>>> = OnceLock::new();
@@ -32,11 +38,37 @@ fn remember_if_needed(hwnd: isize) {
         if slot.is_none() {
             let mut rect: RECT = std::mem::zeroed();
             GetWindowRect(hwnd, &mut rect);
+            let dpr = crate::capture::primary_dpr();
             *slot = Some(SavedState {
                 style: GetWindowLongPtrW(hwnd, GWL_STYLE),
                 ex_style: GetWindowLongPtrW(hwnd, GWL_EXSTYLE),
                 rect,
+                logical: (
+                    rect.left as f64 / dpr,
+                    rect.top as f64 / dpr,
+                    rect.right as f64 / dpr,
+                    rect.bottom as f64 / dpr,
+                ),
             });
+        }
+    }
+}
+
+/// Called whenever the virtual desktop resolution, monitor layout or DPI
+/// changes. Re-scales the cached launcher rectangle to the new DPI so the
+/// next "show main window" restores a correctly sized window. The overlay
+/// itself is re-created by the Dart side with fresh physical bounds.
+pub fn on_display_change() {
+    let dpr = crate::capture::primary_dpr();
+    if let Ok(mut slot) = saved().lock() {
+        if let Some(state) = slot.as_mut() {
+            let (l, t, r, b) = state.logical;
+            state.rect = RECT {
+                left: (l * dpr).round() as i32,
+                top: (t * dpr).round() as i32,
+                right: (r * dpr).round() as i32,
+                bottom: (b * dpr).round() as i32,
+            };
         }
     }
 }

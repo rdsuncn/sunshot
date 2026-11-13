@@ -5,17 +5,88 @@ use windows_sys::Win32::Graphics::Dwm::{
     DwmGetWindowAttribute, DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
-    GetDIBits, GetDeviceCaps, ReleaseDC, SelectObject, BI_RGB, BITMAPINFO, BITMAPINFOHEADER,
-    CAPTUREBLT, DIB_RGB_COLORS, LOGPIXELSX, SRCCOPY,
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
+    EnumDisplayMonitors, GetDC, GetDIBits, GetDeviceCaps, ReleaseDC, SelectObject,
+    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, HDC, HMONITOR,
+    LOGPIXELSX, SRCCOPY,
 };
+use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClassNameW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CXVIRTUALSCREEN,
-    SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW,
+    GetWindowTextW, IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CMONITORS,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    WS_EX_TOOLWINDOW,
 };
 
 use crate::util::json_escape;
+
+/// Primary display's physical->logical DPI factor (2.0 at 200%).
+/// Called on every poll and whenever a display change is reported, so the
+/// cached launcher geometry can be rescaled without restarting the process.
+pub fn primary_dpr() -> f64 {
+    unsafe {
+        let dc = GetDC(0);
+        let dpi = if dc == 0 {
+            96
+        } else {
+            GetDeviceCaps(dc, LOGPIXELSX)
+        };
+        if dc != 0 {
+            ReleaseDC(0, dc);
+        }
+        ((dpi.max(48) as f64) / 96.0).max(1.0)
+    }
+}
+
+unsafe extern "system" fn monitor_proc(
+    hmonitor: HMONITOR,
+    _hdc: HDC,
+    rect: *mut RECT,
+    data: LPARAM,
+) -> i32 {
+    if rect.is_null() {
+        return 1;
+    }
+    let list = &mut *(data as *mut Vec<String>);
+    let r = &*rect;
+    let mut dpi_x = 0u32;
+    let mut dpi_y = 0u32;
+    let dpi = if GetDpiForMonitor(
+        hmonitor,
+        MDT_EFFECTIVE_DPI,
+        &mut dpi_x,
+        &mut dpi_y,
+    ) == 0
+    {
+        dpi_x
+    } else {
+        96
+    };
+    list.push(format!(
+        "{},{},{},{},{}",
+        r.left, r.top, r.right, r.bottom, dpi
+    ));
+    1
+}
+
+/// Fingerprint of the current monitor layout: count, every monitor rectangle
+/// and every monitor's effective DPI. A secondary monitor's scaling change
+/// leaves the virtual bounds untouched, so bounds alone are not enough to
+/// detect "the DPI changed" on a mixed-DPI desktop.
+pub fn display_signature() -> String {
+    let mut monitors: Vec<String> = Vec::new();
+    unsafe {
+        EnumDisplayMonitors(
+            0,
+            std::ptr::null(),
+            Some(monitor_proc),
+            &mut monitors as *mut _ as LPARAM,
+        );
+    }
+    monitors.sort();
+    let count = unsafe { GetSystemMetrics(SM_CMONITORS) };
+    format!("{}/{}", count, monitors.join(";"))
+}
 
 pub fn screen_info_json() -> String {
     unsafe {
@@ -30,24 +101,17 @@ pub fn screen_info_json() -> String {
         // selection becomes an 800x600 captured bitmap. Report the exact
         // physical->logical factor so every exported image can be normalised
         // back to the size the user actually selected.
-        let dc = GetDC(0);
-        let dpi = if dc == 0 {
-            96
-        } else {
-            GetDeviceCaps(dc, LOGPIXELSX)
-        };
-        if dc != 0 {
-            ReleaseDC(0, dc);
-        }
-        let dpr = ((dpi.max(48) as f64) / 96.0).max(1.0);
+        let dpr = primary_dpr();
+        let sig = display_signature();
 
         format!(
-            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"dpr\":{:.4}}}",
+            "{{\"x\":{},\"y\":{},\"w\":{},\"h\":{},\"dpr\":{:.4},\"sig\":\"{}\"}}",
             x,
             y,
             w.max(1),
             h.max(1),
-            dpr
+            dpr,
+            json_escape(&sig)
         )
     }
 }

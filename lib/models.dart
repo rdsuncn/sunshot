@@ -8,8 +8,12 @@ class ScreenInfo {
   final int w;
   final int h;
   final double dpr;
+  /// Native fingerprint of monitors + per-monitor DPI. Used by the live DPI
+  /// watcher to detect a layout change without restarting the process.
+  final String displaySignature;
 
-  const ScreenInfo(this.x, this.y, this.w, this.h, [this.dpr = 1.0]);
+  const ScreenInfo(this.x, this.y, this.w, this.h,
+      [this.dpr = 1.0, this.displaySignature = '']);
 
   Rect get rect =>
       Rect.fromLTWH(x.toDouble(), y.toDouble(), w.toDouble(), h.toDouble());
@@ -19,8 +23,8 @@ class ScreenInfo {
   double get outputScale => dpr > 1.01 ? 1.0 / dpr : 1.0;
 
   factory ScreenInfo.fromNative(
-          ({int x, int y, int w, int h, double dpr}) r) =>
-      ScreenInfo(r.x, r.y, r.w, r.h, r.dpr);
+          ({int x, int y, int w, int h, double dpr, String sig}) r) =>
+      ScreenInfo(r.x, r.y, r.w, r.h, r.dpr, r.sig);
 }
 
 /// A selectable top level window, rectangle in physical screen pixels.

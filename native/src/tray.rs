@@ -28,7 +28,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use crate::util::wide;
-use crate::{hotkeys, pinwin, push_event, windowctl};
+use crate::{hotkeys, pinwin, push_event, system, windowctl};
 
 const TRAY_CALLBACK: u32 = WM_APP + 1;
 const TRAY_ICON_ID: u32 = 1;
@@ -344,6 +344,12 @@ fn native_loop() {
         // A hidden normal window is more reliable than a message-only window
         // for SetForegroundWindow before TrackPopupMenu.
         let _ = SW_HIDE;
+
+        // Separate hidden TOP-LEVEL window: message-only windows do not
+        // receive HWND_BROADCAST notifications (WM_DISPLAYCHANGE /
+        // WM_SETTINGCHANGE), which is exactly what the live DPI + theme
+        // watcher needs. Same thread, so it shares this message loop.
+        system::create_watcher();
 
         let icon = make_icon();
         let mut nid: NOTIFYICONDATAW = std::mem::zeroed();

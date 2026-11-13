@@ -193,6 +193,15 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
 
     case WM_DPICHANGED: {
+      // Sunshot's frameless capture overlay is sized in physical pixels by
+      // the Rust backend and covers the whole virtual desktop. Windows'
+      // suggested rect belongs to the launcher-sized window and would
+      // shrink that overlay on a live DPI change. Skip it here: Dart's
+      // display watcher re-captures with the fresh bounds instead.
+      const LONG_PTR style = ::GetWindowLongPtr(hwnd, GWL_STYLE);
+      if ((style & WS_CAPTION) == 0) {
+        return 0;
+      }
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;
       LONG newHeight = newRectSize->bottom - newRectSize->top;
@@ -218,9 +227,10 @@ Win32Window::MessageHandler(HWND hwnd,
       }
       return 0;
 
-    case WM_DWMCOLORIZATIONCOLORCHANGED:
-      UpdateTheme(hwnd);
-      return 0;
+    // Intentionally no WM_DWMCOLORIZATIONCOLORCHANGED -> UpdateTheme here.
+    // The Rust backend owns the title bar so a manual light/dark override is
+    // never reset by an unrelated accent-colour change; Dart re-applies it
+    // on every system theme event (native/src/system.rs).
   }
 
   return DefWindowProc(window_handle_, message, wparam, lparam);

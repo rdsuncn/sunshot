@@ -51,6 +51,7 @@ typedef _SimpleN = Int32 Function();
 typedef _SetHotkeysN = Int32 Function(
     Int32, Int32, Int32, Int32, Int32, Int32, Int32, Pointer<Uint8>);
 typedef _NotifyN = Int32 Function(Pointer<Uint8>);
+typedef _SetTitlebarN = Int32 Function(Int32);
 
 // Dart-facing signatures.
 typedef _InitD = int Function();
@@ -72,6 +73,7 @@ typedef _SimpleD = int Function();
 typedef _SetHotkeysD = int Function(
     int, int, int, int, int, int, int, Pointer<Uint8>);
 typedef _NotifyD = int Function(Pointer<Uint8>);
+typedef _SetTitlebarD = int Function(int);
 
 class NativeApi {
   NativeApi._();
@@ -100,6 +102,11 @@ class NativeApi {
   static late final int Function() _activate;
   static late final _SetHotkeysD _setHotkeys;
   static late final _NotifyD _notify;
+  // Live display / theme support. These exports are optional so an older DLL
+  // held by a tray-resident process cannot break startup.
+  static late final _SimpleD _systemTheme;
+  static late final _SetTitlebarD _setTitlebarTheme;
+  static late final _SimpleD _applyDisplayChange;
 
   static bool _ready = false;
   static bool get ready => _ready;
@@ -163,6 +170,19 @@ class NativeApi {
           0;
       _notify = (Pointer<Uint8> text) => 0;
     }
+    try {
+      _systemTheme =
+          _lib.lookupFunction<_SimpleN, _SimpleD>('sunshot_system_theme');
+      _setTitlebarTheme = _lib.lookupFunction<_SetTitlebarN, _SetTitlebarD>(
+          'sunshot_set_titlebar_theme');
+      _applyDisplayChange = _lib.lookupFunction<_SimpleN, _SimpleD>(
+          'sunshot_apply_display_change');
+    } catch (_) {
+      // -1 = "unknown" so the Dart side falls back to the platform brightness.
+      _systemTheme = () => -1;
+      _setTitlebarTheme = (int dark) => 0;
+      _applyDisplayChange = () => 0;
+    }
     _init();
     _ready = true;
     return true;
@@ -195,17 +215,40 @@ class NativeApi {
 
   /// Virtual desktop bounds in physical pixels plus the physical->logical
   /// DPI factor (`dpr` = 2.0 on a 200% display, 1.0 at 100%).
-  static ({int x, int y, int w, int h, double dpr}) screenInfo() {
+  ///
+  /// `sig` fingerprints every monitor rectangle, its effective DPI and the
+  /// monitor count. Polling this string is what lets the app notice a DPI /
+  /// resolution / hotplug change without a restart.
+  static ({int x, int y, int w, int h, double dpr, String sig}) screenInfo() {
     final raw = _takeString(_screenInfo()) ?? '{}';
-    final m = jsonDecode(raw) as Map<String, dynamic>;
+    Map<String, dynamic> m;
+    try {
+      m = jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      m = <String, dynamic>{};
+    }
     return (
       x: (m['x'] as num?)?.toInt() ?? 0,
       y: (m['y'] as num?)?.toInt() ?? 0,
       w: (m['w'] as num?)?.toInt() ?? 1920,
       h: (m['h'] as num?)?.toInt() ?? 1080,
       dpr: (m['dpr'] as num?)?.toDouble() ?? 1.0,
+      sig: m['sig'] as String? ?? '',
     );
   }
+
+  /// Windows app theme: 1 = light, 0 = dark, -1 = registry unavailable.
+  /// Always read fresh; it is polled every second and re-read on the native
+  /// `WM_SETTINGCHANGE` event so a theme switch needs no restart.
+  static int systemTheme() => _ready ? _systemTheme() : -1;
+
+  /// Applies the immersive dark/light title bar to the Flutter window.
+  static bool setTitlebarDark(bool dark) =>
+      _ready && _setTitlebarTheme(dark ? 1 : 0) != 0;
+
+  /// Tells the native side to discard DPI-dependent cached window geometry.
+  static bool applyDisplayChange() =>
+      _ready && _applyDisplayChange() != 0;
 
   static List<Map<String, dynamic>> enumWindows() {
     final raw = _takeString(_enumWindows()) ?? '[]';

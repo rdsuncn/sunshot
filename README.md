@@ -13,13 +13,16 @@
 | 全屏截图 | 一次捕获整个虚拟桌面 |
 | 复制到剪贴板 | **保留原始物理像素**，一次写入 `CF_DIB` / `CF_DIBV5` / `CF_BITMAP` 与注册格式 `PNG` / `image/png`，并声明实际 DPI，粘贴到微信 / Word / 浏览器不糊 |
 | 复制画质设置 | 启动面板提供「剪贴板保留原始分辨率」开关（默认开）；遇到忽略 DPI 信息、把图片显示得过大的旧应用可一键切回「按屏幕尺寸复制」 |
-| 复制后自动关闭 | 点工具条「复制」或按 `Enter` / `C` 成功写入剪贴板后，截图浮层（含就地标注）立即关闭并回到托盘，用托盘气泡给出反馈；可在设置里关闭（默认开） |
+| 自动复制到剪贴板 | 设置里可开启：**选区一确认就自动写入剪贴板**，不用再按 `Enter` / 点「复制」；浮层故意保留，仍可继续标注 / 置顶 / 保存。标注完成后会把带标注的结果再自动复制一次。默认关闭 |
+| 复制后自动关闭 | 点工具条「复制」或按 `Enter` / `C` 成功写入剪贴板后，截图浮层（含就地标注）立即关闭并回到托盘，用托盘气泡给出反馈；可在设置里关闭（默认开）。**自动复制不触发关闭**，两个开关互不干扰 |
 | 启动时最小化 | 默认启动后不弹主窗口、只在托盘常驻；托盘左键 / 右键「显示主界面」随时打开。可在设置里关闭（默认开） |
 | 自定义全局快捷键 | 主界面「自定义快捷键」区域点一下按钮再按下组合键即可录制，立即生效并保存到本机；托盘菜单的快捷键提示同步更新。每项可单独清除，也可一键恢复默认 |
 | 桌面置顶图片 | Rust 创建 `WS_EX_LAYERED \| WS_EX_TOPMOST \| WS_EX_TOOLWINDOW` 独立悬浮窗，浮在桌面所有普通窗口之上；带**浅蓝色双层边框**（只画在显示缓冲上，复制 / 保存仍是原图像素）；整块图片任意位置按住即可自由拖动（含跨显示器 / 负坐标副屏），滚轮缩放、右键菜单（复制 / 保存 / 切换置顶 / 关闭） |
 | 就地标注 | **不打开新窗口、不切换页面**：编辑器直接叠在冻结画面的当前选区上；文字、矩形线框、直线、箭头、画笔；颜色 / 粗细 / 撤销重做 / 移动 / 删除；`Esc` 把标注烧录进选区并返回工具栏，之后复制 / 置顶 / 保存都带标注 |
 | 保存 PNG | 输出到 `%USERPROFILE%\Pictures\Sunshot\Sunshot_yyyyMMdd_HHmmss.png` |
 | DPI 缩放适配 | 200% 缩放下框选 400×300（逻辑像素）：**保存的 PNG** 仍是 400×300，不会变成 800×600；**剪贴板**保留 800×600 全分辨率并标注 192 DPI；置顶悬浮窗保持物理像素 1:1 覆盖选区且画面清晰 |
+| **实时** DPI / 分辨率适配 | 原生隐藏顶层窗口监听 `WM_DISPLAYCHANGE` / `WM_DPICHANGED` / `WM_DEVICECHANGE` / `WM_SETTINGCHANGE`，Dart 每秒轮询显示器矩形 + 每屏有效 DPI 指纹。**改缩放、改分辨率、插拔显示器都无需重启**：自动刷新虚拟桌面尺寸、导出缩放比与缓存的主窗口几何；正在截图时会用新尺寸重新冻结画面。主界面「外观与显示」实时展示分辨率 / 缩放 / DPI |
+| 浅色 / 深色主题 | 可**跟随 Windows**（读 `AppsUseLightTheme`，切换即时生效）或手动锁定浅色 / 深色；Flutter 界面与原生沉浸式标题栏同步切换，设置立即保存 |
 | 单实例启动 | 命名 mutex 保证只运行一个进程；再次启动会立即退出并激活已有实例的主界面、弹出托盘提示，**不会出现第二个托盘图标**，也不会重复注册热键 / 创建第二个 Flutter engine |
 | 托盘常驻 | 托盘图标 + 右键菜单；关闭主窗口只隐藏不退出 |
 
@@ -43,7 +46,7 @@
 
 其它固定交互：托盘左键 = 显示主界面；托盘右键 = 菜单（三种截图 / 显示主界面 / 关闭全部置顶 / 退出）。
 
-设置保存在 `%APPDATA%\Sunshot\settings.json`（纯 Dart 写 JSON，无 `shared_preferences` 等插件）：`copyClosesWindow`、`startMinimized`、`clipboardFullResolution`、`printScreenHotkey`、`magnifier` 与 3 条 `hotkeys`。文件损坏、缺失或来自旧版本（缺少新字段）会按字段回退到默认值，不会阻止启动。
+设置保存在 `%APPDATA%\Sunshot\settings.json`（纯 Dart 写 JSON，无 `shared_preferences` 等插件）：`copyClosesWindow`、`startMinimized`、`clipboardFullResolution`、`printScreenHotkey`、`magnifier`、`autoCopyToClipboard`、`themeMode`（`system` / `light` / `dark`）与 3 条 `hotkeys`。文件损坏、缺失或来自旧版本（缺少新字段）会按字段回退到默认值，不会阻止启动。
 
 ---
 
@@ -52,8 +55,10 @@
 ```
 ┌──────────────────────── Flutter (Dart) ─────────────────────────┐
 │ main.dart → app.dart（状态机：home / selecting）                  │
-│   home.dart        启动面板、常规设置、快捷键录制 UI                │
+│   home.dart        启动面板、常规设置、外观与显示、快捷键录制 UI     │
 │   settings.dart    纯 Dart：设置模型 + JSON 持久化                  │
+│   app_theme.dart   浅/深 ThemeData + 主题化调色板                   │
+│   ui_policy.dart   纯 Dart：主题解析、显示快照、DPI 变化决策        │
 │   hotkeys.dart     纯 Dart：MOD/VK 模型、键码映射、冲突检测         │
 │   hotkey_recorder.dart  组合键录制对话框                           │
 │   selection.dart   冻结画面 + 选区 painter + 工具条 + 单键快捷键    │
@@ -68,19 +73,22 @@
                             │ 纯 C ABI（sunshot_native.dll）
 ┌───────────────────────────▼─────────────────────────────────────┐
 │ Rust / native (crate-type = cdylib, windows-sys 0.48)             │
-│   capture.rs    BitBlt(CAPTUREBLT) → RGBA8888；窗口枚举           │
+│   capture.rs    BitBlt(CAPTUREBLT) → RGBA8888；窗口枚举；显示器指纹│
 │   clipboard.rs  CF_DIB / CF_DIBV5 / CF_BITMAP + PNG，带 DPI 元数据 │
-│   windowctl.rs  Flutter HWND：无边框 / 全屏虚拟屏 / 置顶 / 隐藏    │
+│   windowctl.rs  Flutter HWND：无边框 / 全屏虚拟屏 / 置顶 / 隐藏；  │
+│                 DPI 变化时重算缓存窗口矩形                         │
+│   system.rs     Windows 主题读取 + 沉浸式标题栏 + 隐藏系统监听窗    │
 │   hotkeys.rs    运行时热键快照，tray 线程反注册 / 重注册            │
 │   tray.rs       托盘图标、动态菜单、全局热键、原生消息循环          │
 │   pinwin.rs     UpdateLayeredWindow 置顶图片窗（命令队列跨线程）    │
-│   lib.rs        事件队列 + 21 个 #[no_mangle] 导出                  │
+│   lib.rs        事件队列 + 24 个 #[no_mangle] 导出                  │
 └───────────────────────────┬─────────────────────────────────────┘
                             │
 ┌───────────────────────────▼─────────────────────────────────────┐
 │ C++ runner（flutter create 生成的 windows/runner）                 │
 │   main.cpp      单实例 mutex + 标题设为 "Sunshot"                  │
-│   win32_window.cpp  拦截 WM_CLOSE → 隐藏到托盘而非退出             │
+│   win32_window.cpp  拦截 WM_CLOSE → 隐藏到托盘；overlay 期间跳过    │
+│                     WM_DPICHANGED 的建议矩形（避免缩小冻结浮层）   │
 │   CMakeLists    ALL target 每次构建同步 Rust DLL + install 规则      │
 └─────────────────────────────────────────────────────────────────┘
 ```
@@ -118,6 +126,9 @@
 - **就地标注不再切换页面**：`app.dart` 状态机从 `home / selecting / editing` 收窄为 `home / selecting`，独立的 `EditorScreen` 被重写为 `InlineEditor`，由 `SelectionScreen` 用 `Positioned.fill` 叠在**同一个冻结浮层**上，再以 `Positioned.fromRect` 把 `RawImage` + `AnnotationPainter` + 手势精确对到选区矩形。整个浮层只有一个 `Focus`，Esc / Del / Ctrl+Z / Ctrl+Y 通过 `GlobalKey<InlineEditorState>` 转发；`Esc` 调 `finish()` 把标注合成进裁切图，经 `onFinished` 回写 `_annotated`，工具栏后续复制 / 置顶 / 保存自动带上标注。端到端脚本用窗口计数断言「标注前后始终只有 1 个 Flutter 窗口」。
 - **像素放大镜是纯 Dart 的最近邻重绘**：`app.dart` 把抓屏时的原始 straight-RGBA `Uint8List` 零拷贝交给 `SelectionScreen`，`MouseRegion.onHover` 只更新 `ValueNotifier<Offset?>`，避免整屏 painter 重建；`PixelLoupe` 用 `FilterQuality.none` 把光标附近像素放大 8×，附像素网格、中心像素高亮、十字准星和 `X/Y · RGB · #RRGGBB · 选区尺寸` 信息条，靠近屏幕边缘自动翻转。取色 / 裁剪 / 映射拆到不依赖 `dart:ui` 的 `loupe_math.dart`，可在普通 Dart VM 跑回归；放大镜用 `IgnorePointer` 包裹，不会吞掉框选或工具栏点击。默认开启，设置里可关。
 - **工具栏与模式切换互不遮挡**：全屏截图时选区贴合屏幕，工具栏会落到左上角 `(8, 8)` 与模式切换控件重叠。抽出 `_toolbarTop()` 复用位置计算，工具栏在顶部时把模式切换下移到 `top: 78`。
+- **实时 DPI / 分辨率适配不需要重启**：`HWND_MESSAGE` 消息窗口**收不到** `HWND_BROADCAST`，所以 `system.rs` 在原生消息循环线程另建了一个隐藏但真实的顶层 `SunshotSystemWatcher` 窗口专门接收 `WM_DISPLAYCHANGE` / `WM_DPICHANGED` / `WM_DEVICECHANGE` / `WM_SETTINGCHANGE`，压一条 `{"type":"system"}` 事件（150ms 去抖）。Dart 侧三重感知：原生事件立即触发、每秒轮询、Flutter `didChangeMetrics()`。每次都重新读 `sunshot_screen_info()`，其 `sig` 由 `EnumDisplayMonitors` 得到的**每屏矩形 + `GetDpiForMonitor(MDT_EFFECTIVE_DPI)` + 显示器数量**组成——副屏改缩放时虚拟屏边界不变，只靠 `GetSystemMetrics` 会漏判。策略在纯 Dart 的 `ui_policy.dart`：`classifyDisplayChange()` 对「无变化 / 主界面刷新 / 截图中重启采集」分别给出 `none / refresh / restartCapture`；`layoutExportScale()` 始终用**实际布局宽 / 物理宽**算导出比例，不受缓存 DPI 影响。`windowctl.rs` 把首次进入 overlay 时缓存的主窗口矩形同时存成逻辑坐标，DPI 变化后用新 `dpr` 重算，否则「显示主界面」会还原出错误尺寸的窗口（这正是过去必须重启的原因）。截图正在进行时 650ms 去抖后重跑 `_startCapture(mode)`，用新边界重新冻结桌面。
+- **浅色 / 深色主题跟随 Windows**：`system.rs` 用 `RegGetValueW` 读 `HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize\AppsUseLightTheme`（1=浅、0=深、-1=不可用则回退 `platformBrightness`）。三条路径都会重新读取：watcher 的 `WM_SETTINGCHANGE` / `WM_THEMECHANGED` 事件、1 秒轮询、以及设置里的模式切换。`MaterialApp` 同时提供 `theme` / `darkTheme` / `themeMode`，`home.dart` 里原先写死的 slate 色全部换成 `SunshotPalette` 主题化取色；`DwmSetWindowAttribute(DWMWA_USE_IMMERSIVE_DARK_MODE)` 由 Rust 同步设置原生标题栏，因此 C++ runner 不再在 `WM_DWMCOLORIZATIONCOLORCHANGED` 时把它重置回系统主题（否则会覆盖手动选择）。
+- **自动复制与「复制后关闭」是两条独立路径**：`SelectionScreen._maybeAutoCopy()` 在「拖动结束 / 点选窗口 / 全屏确认 / 标注完成」后按选区指纹去重，用 post-frame 回调调 `_copy(automatic: true)`。`automatic` 分支**不调用 `onCopyDone()`**，只弹窗口内 toast，浮层保持打开以便继续标注 / 置顶 / 保存；手动 `Enter` / `C` / 工具栏按钮才遵循 `copyClosesWindow`。开关默认关闭，旧设置文件缺字段自动回退。
 - **零第三方 Dart 插件**：只用 `package:ffi` 做原生内存分配。
 
 ---
@@ -174,17 +185,22 @@ cargo build --release
 dart tools\verify_png_dpi.dart
 dart tools\verify_hotkeys.dart
 dart tools\verify_magnifier.dart
+dart tools\verify_display_theme.dart
 python tools\verify_clipboard.py
 python tools\verify_pin_menu.py
 python tools\verify_behavior.py
+python tools\verify_theme_dpi.py
 ```
 
 - `verify_png_dpi.dart`：`pHYs` 注入不改动任何像素、CRC 正确。
 - `verify_hotkeys.dart`：纯 Dart 校验 MOD/VK 映射、组合键标签、冲突检测、设置 JSON 往返与损坏回退。
 - `verify_magnifier.dart`：纯 Dart 校验放大镜取色、越界裁剪、边缘对齐的放大映射、HEX 格式，以及 `magnifier` 设置的 JSON 往返与旧文件回退。
+- `verify_display_theme.dart`：纯 Dart 校验主题模式解析 / 手动覆盖、两个新设置字段的 JSON 往返与旧文件回退、显示快照比较（分辨率 / 主屏 DPI / 副屏签名）、导出缩放比，以及 `none / refresh / restartCapture` 三种 DPI 变化决策。
 - `verify_clipboard.py`：直接加载交付 DLL，实测剪贴板五种格式、全分辨率尺寸、DPI 元数据与像素逐字节一致（**会覆盖当前剪贴板内容为测试图案**）。
 - `verify_pin_menu.py`：直接加载交付 DLL 启动原生托盘线程并创建置顶窗口，实测浅蓝边框的屏幕像素、右键弹出可见的 `#32768` 菜单、9 个菜单项，以及**菜单在 100ms 置顶 watchdog 运行期间仍排在图片之上**。
 - `verify_behavior.py`：启动真实 `sunshot.exe` 做端到端验证——新 C ABI 导出、启动隐藏在托盘、托盘恢复主界面、**自定义热键 `Ctrl+Alt+F9` 真的能触发截图**、**用 GDI 回读真实屏幕像素，断言截图浮层确实画出了冻结画面（非黑比例 > 25%），且放大镜 hover 后依然不黑**、`A` 进入就地标注后窗口数仍为 1 且第一次 `Esc` 不关闭浮层、第二次才关闭、复制后浮层关闭并回到托盘、剪贴板仍是 3840×2160 + 192 DPI，最后验证**二次启动立即退出且不产生第二个托盘图标**。脚本为子进程使用临时 `APPDATA`，不会改动用户设置；但**会覆盖剪贴板**，且要求运行前没有其它 `sunshot.exe` 实例。
+
+- `verify_theme_dpi.py`：启动真实 `sunshot.exe`，直接读回**屏幕像素**验证：跟随 Windows 深色→浅色切换时同一进程界面亮度从 ~35 变成 ~247 且原生标题栏同步切换（无需重启）、手动锁定浅色能压过系统深色、自动复制开关打开时**不按任何键**剪贴板就被写入且浮层保持打开、开关关闭时确认选区不写剪贴板、以及 `WM_DISPLAYCHANGE` 通知后冻结浮层依然正常渲染。脚本会**临时修改并在 finally 中恢复** `HKCU\...\Personalize\AppsUseLightTheme`，子进程使用临时 `APPDATA`；要求运行前没有其它 `sunshot.exe`，且会覆盖剪贴板。
 
 > ⚠️ 三点自动化环境说明（都不是软件缺陷）：① 验证进程必须调用 `SetProcessDPIAware()`，否则 200% 缩放下的 `SetCursorPos` 坐标会被虚拟化；② Flutter Windows 引擎消费的是 Pointer 输入消息，在当前非交互自动化会话里 `SendInput` / `mouse_event` / 甚至直接 `PostMessageW(WM_LBUTTONDOWN)` 都**不会**产生任何 Flutter 手势回调（`WM_MOUSEMOVE` / hover 和键盘事件则正常）。因此端到端脚本用 `C/A/P/S/R`、`Enter`、`Esc` 这些**与工具栏按钮共用同一 Dart 回调**的单键快捷方式驱动，放大镜几何另由纯 Dart 脚本覆盖；真实物理鼠标点击不受影响；③ GDI `BitBlt` + `CAPTUREBLT` **可以**读回 overlay 画面。若屏幕回读全黑，那是真实的渲染缺陷而不是「GPU 画面读不回」——`SelectionScreen` 的 `Stack` 曾因一个非 positioned 子项塌陷成 0×0，导致 `CustomPaint` 拿到空画布、只剩 `Scaffold` 黑底，而 `IsWindowVisible()` 依旧为 true。上面那条屏幕像素断言就是为了拦住这类回归。
 
@@ -194,10 +210,10 @@ python tools\verify_behavior.py
 
 1. 启动 `sunshot.exe`，**默认直接进入托盘、不弹主窗口**，托盘出现图标和气泡提示。左键图标或右键 →「显示主界面」打开启动面板；关闭面板即再次隐藏，进程继续常驻。
    > ⚠️ 重新编译 / 覆盖 DLL 后必须**在托盘菜单点「退出」彻底结束旧进程**，再启动新 exe。托盘常驻的旧进程一直加载着旧 DLL，且会与新实例争抢主窗口，造成置顶层级、浮层显示等诡异现象。
-2. 主界面「常规设置」可切换**启动时最小化到托盘**、**复制后自动关闭浮层**、**区域截图显示放大镜**、剪贴板画质；「自定义快捷键」点按钮后直接按组合键即可改三种截图热键，改动立即生效并保存，托盘菜单同步更新。程序是单实例：重复启动只会把已有实例的主界面唤出来，不会多出托盘图标。
+2. 主界面「常规设置」可切换**启动时最小化到托盘**、**复制后自动关闭浮层**、**框选完成自动复制到剪贴板**、**区域截图显示放大镜**、剪贴板画质；「外观与显示」可选**跟随 Windows / 浅色 / 深色**并实时查看虚拟桌面分辨率、缩放与 DPI；「自定义快捷键」点按钮后直接按组合键即可改三种截图热键，改动立即生效并保存，托盘菜单同步更新。主题、分辨率、DPI 缩放与插拔显示器的变化都实时生效，**不需要重启**。程序是单实例：重复启动只会把已有实例的主界面唤出来，不会多出托盘图标。
 3. 按热键（默认 `Ctrl+Shift+A`）、点面板卡片或托盘菜单开始截图，屏幕会被「冻结」并变暗。
 4. 拖动框选，或切到「窗口选取」后把鼠标移到目标窗口上点击；工具栏出现在选区下方。
-5. 直接点 **复制 / 置顶 / 保存**（或按 `C` / `P` / `S`），或点 **标注**（`A`）**在当前选区里就地添加**文字、线框、箭头等——不会打开新窗口、不会切换页面，冻结画面和选区边框都保持原位；按 `Esc` 完成标注并回到选区工具栏，此后复制 / 置顶 / 保存都会带上标注。点「复制」或按 `Enter` 后，图片写入剪贴板并**立即关闭截图窗口回到托盘**，托盘气泡提示「已复制图片到剪贴板」；需要留在浮层继续操作可在设置里关掉该开关。选区角标显示的是**保存 PNG 的尺寸**（逻辑像素）；复制到剪贴板会保留全部物理像素并附带 DPI 信息，因此粘贴后文字更清晰。
+5. 若开启了「框选完成自动复制到剪贴板」，**选区一确认就已写入剪贴板**，可直接去粘贴；浮层会保留，仍能继续下面的操作（标注完成后会自动再复制一份带标注的图）。直接点 **复制 / 置顶 / 保存**（或按 `C` / `P` / `S`），或点 **标注**（`A`）**在当前选区里就地添加**文字、线框、箭头等——不会打开新窗口、不会切换页面，冻结画面和选区边框都保持原位；按 `Esc` 完成标注并回到选区工具栏，此后复制 / 置顶 / 保存都会带上标注。手动点「复制」或按 `Enter` 后，图片写入剪贴板并**立即关闭截图窗口回到托盘**，托盘气泡提示「已复制图片到剪贴板」；需要留在浮层继续操作可在设置里关掉该开关（自动复制始终保留浮层）。选区角标显示的是**保存 PNG 的尺寸**（逻辑像素）；复制到剪贴板会保留全部物理像素并附带 DPI 信息，因此粘贴后文字更清晰。
 6. 若某个应用不读 DPI 信息、粘贴后图片明显偏大，在启动面板关掉「剪贴板保留原始分辨率」，即恢复为按屏幕尺寸复制。该开关对工具栏复制和置顶图片右键复制同时生效。
 7. 点 **置顶** 后选区浮层立即关闭，桌面上只留下图片这一个独立窗口：主窗口直接隐藏到托盘，**不会恢复成带标题栏的默认窗口**。图片带一圈**浅蓝色边框**便于和桌面区分（只影响显示，不影响复制 / 保存的像素）。此时图片就在所有普通窗口之上：**在图片任意位置按住左键即可自由拖动**，可拖到任意显示器；滚轮缩放、`Esc` / 双击关闭、右键菜单（复制、保存 PNG、切换置顶、放大/缩小、恢复原始尺寸、关闭）。
 8. 再次截图时，所有置顶图片会先临时隐藏，退出截图浮层后自动恢复；`Esc` 或工具栏「关闭」结束，窗口隐藏回托盘。

@@ -8,6 +8,7 @@ mod capture;
 mod clipboard;
 mod hotkeys;
 mod pinwin;
+mod system;
 mod tray;
 mod util;
 mod windowctl;
@@ -75,10 +76,34 @@ pub extern "C" fn sunshot_free_string(ptr: *mut c_char) {
     }
 }
 
-/// JSON: {"x":..,"y":..,"w":..,"h":..,"dpr":..} describing the virtual screen.
+/// JSON: {"x":..,"y":..,"w":..,"h":..,"dpr":..,"sig":".."} describing the
+/// virtual screen. `sig` fingerprints monitor rectangles + per-monitor DPI,
+/// so a live DPI/resolution/hotplug change is detectable without a restart.
 #[no_mangle]
 pub extern "C" fn sunshot_screen_info() -> *mut c_char {
     into_cstring(capture::screen_info_json())
+}
+
+/// Windows app theme from HKCU\...\Themes\Personalize\AppsUseLightTheme.
+/// 1 = light, 0 = dark, -1 = unavailable. Dart polls this on a timer and
+/// on the native `system` event, so following Windows needs no restart.
+#[no_mangle]
+pub extern "C" fn sunshot_system_theme() -> i32 {
+    system::system_theme()
+}
+
+/// Applies the immersive dark/light title bar to the Flutter window.
+/// `dark` is 1 for a dark title bar, 0 for the default light one.
+#[no_mangle]
+pub extern "C" fn sunshot_set_titlebar_theme(dark: i32) -> i32 {
+    system::set_titlebar_dark(dark != 0)
+}
+
+/// Invalidates DPI-dependent cached window geometry after a display change.
+#[no_mangle]
+pub extern "C" fn sunshot_apply_display_change() -> i32 {
+    windowctl::on_display_change();
+    1
 }
 
 /// JSON array of selectable top level windows (physical screen coordinates).

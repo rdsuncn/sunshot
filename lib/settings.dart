@@ -3,6 +3,32 @@ import 'dart:io';
 
 import 'hotkeys.dart';
 
+/// How the launcher UI picks its colours. `system` follows the Windows
+/// "AppsUseLightTheme" preference live (no restart required).
+enum AppThemeMode {
+  system,
+  light,
+  dark;
+
+  String get storageName => name;
+
+  String get label => switch (this) {
+        AppThemeMode.system => '跟随 Windows',
+        AppThemeMode.light => '浅色',
+        AppThemeMode.dark => '深色',
+      };
+
+  /// Unknown / missing / corrupt values fall back to following Windows.
+  static AppThemeMode parse(Object? value) {
+    if (value is String) {
+      for (final mode in AppThemeMode.values) {
+        if (mode.name == value) return mode;
+      }
+    }
+    return AppThemeMode.system;
+  }
+}
+
 /// User preferences persisted as JSON next to the app data, with no plugin
 /// dependency (`package:shared_preferences` is deliberately not used).
 ///
@@ -15,6 +41,11 @@ class AppSettings {
   bool clipboardFullResolution;
   bool printScreenHotkey;
   bool magnifier;
+  /// Copies the finished selection to the clipboard as soon as it is
+  /// confirmed, without waiting for Enter / the toolbar button. The overlay
+  /// deliberately stays open so annotations / pin / save are still possible.
+  bool autoCopyToClipboard;
+  AppThemeMode themeMode;
   List<HotkeyBinding> hotkeys;
 
   AppSettings({
@@ -23,6 +54,8 @@ class AppSettings {
     required this.clipboardFullResolution,
     required this.printScreenHotkey,
     required this.magnifier,
+    required this.autoCopyToClipboard,
+    required this.themeMode,
     required this.hotkeys,
   });
 
@@ -32,6 +65,8 @@ class AppSettings {
         clipboardFullResolution: true,
         printScreenHotkey: true,
         magnifier: true,
+        autoCopyToClipboard: false,
+        themeMode: AppThemeMode.system,
         hotkeys: List<HotkeyBinding>.of(HotkeyBinding.defaults),
       );
 
@@ -41,6 +76,8 @@ class AppSettings {
     bool? clipboardFullResolution,
     bool? printScreenHotkey,
     bool? magnifier,
+    bool? autoCopyToClipboard,
+    AppThemeMode? themeMode,
     List<HotkeyBinding>? hotkeys,
   }) =>
       AppSettings(
@@ -50,6 +87,9 @@ class AppSettings {
             clipboardFullResolution ?? this.clipboardFullResolution,
         printScreenHotkey: printScreenHotkey ?? this.printScreenHotkey,
         magnifier: magnifier ?? this.magnifier,
+        autoCopyToClipboard:
+            autoCopyToClipboard ?? this.autoCopyToClipboard,
+        themeMode: themeMode ?? this.themeMode,
         hotkeys: hotkeys == null
             ? List<HotkeyBinding>.of(this.hotkeys)
             : List<HotkeyBinding>.of(hotkeys),
@@ -61,6 +101,8 @@ class AppSettings {
         'clipboardFullResolution': clipboardFullResolution,
         'printScreenHotkey': printScreenHotkey,
         'magnifier': magnifier,
+        'autoCopyToClipboard': autoCopyToClipboard,
+        'themeMode': themeMode.storageName,
         'hotkeys': hotkeys.map((h) => h.toJson()).toList(),
       };
 
@@ -87,6 +129,8 @@ class AppSettings {
       clipboardFullResolution: flag('clipboardFullResolution', true),
       printScreenHotkey: flag('printScreenHotkey', true),
       magnifier: flag('magnifier', true),
+      autoCopyToClipboard: flag('autoCopyToClipboard', false),
+      themeMode: AppThemeMode.parse(json['themeMode']),
       hotkeys: parsed,
     );
   }

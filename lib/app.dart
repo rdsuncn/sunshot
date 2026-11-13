@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
+import 'app_theme.dart';
 import 'home.dart';
 import 'hotkeys.dart';
 import 'models.dart';
@@ -12,6 +13,7 @@ import 'native.dart' as native;
 import 'selection.dart';
 import 'settings.dart';
 import 'shot_actions.dart';
+import 'ui_policy.dart';
 
 enum Phase { home, selecting }
 
@@ -22,7 +24,8 @@ class SunshotApp extends StatefulWidget {
   State<SunshotApp> createState() => _SunshotAppState();
 }
 
-class _SunshotAppState extends State<SunshotApp> {
+class _SunshotAppState extends State<SunshotApp>
+    with WidgetsBindingObserver {
   Phase _phase = Phase.home;
   bool _nativeReady = false;
   bool _busy = false;
@@ -32,6 +35,15 @@ class _SunshotAppState extends State<SunshotApp> {
   /// Prevents the delayed startup hide from closing a launcher the user has
   /// already opened from the tray in the first second after launch.
   bool _startupGuard = true;
+
+  /// Live virtual-desktop metrics. Polled every second and re-read on the
+  /// native `system` event / Flutter metrics change, so DPI, resolution and
+  /// monitor hotplug take effect without restarting the process.
+  late DisplaySnapshot _display;
+  /// True when Windows asks apps to use a dark theme right now.
+  bool _systemIsDark = false;
+  Timer? _displayPump;
+  Timer? _displayDebounce;
 
   ScreenInfo? _screen;
   ui.Image? _frozen;
@@ -53,10 +65,27 @@ class _SunshotAppState extends State<SunshotApp> {
     super.initState();
     _nativeReady = native.NativeApi.init();
     _settings = AppSettings.defaults();
+    _display = _nativeReady
+        ? _readDisplay()
+        : const DisplaySnapshot(
+            x: 0,
+            y: 0,
+            w: 1920,
+            h: 1080,
+            dpr: 1.0,
+            signature: 'native-unavailable');
+    _systemIsDark = _nativeReady ? _readSystemDark() : false;
+    WidgetsBinding.instance.addObserver(this);
     _applyNativeSettings();
+    _applyTitlebar();
     _applyStartupVisibility();
     _eventPump = Timer.periodic(
         const Duration(milliseconds: 60), (_) => _pumpEvents());
+    // Fallback for changes that produce no broadcast (e.g. a secondary
+    // monitor's DPI changing). The native watcher handles the immediate
+    // WM_DISPLAYCHANGE / WM_DPICHANGED / WM_SETTINGCHANGE case.
+    _displayPump = Timer.periodic(
+        const Duration(seconds: 1), (_) => _checkForChanges());
 
     // The C++ runner reveals the window after the first rendered frame, so
     // hiding needs a couple of passes. Stop guarding shortly afterwards (and
@@ -66,8 +95,82 @@ class _SunshotAppState extends State<SunshotApp> {
       if (!mounted) return;
       setState(() => _settings = loaded);
       _applyNativeSettings();
+      _applyTitlebar();
       _applyStartupVisibility();
     });
+  }
+
+  DisplaySnapshot _readDisplay() =>
+      DisplaySnapshot.fromNative(native.NativeApi.screenInfo());
+
+  bool _readSystemDark() {
+    final value = native.NativeApi.systemTheme();
+    if (value >= 0) return value == 0; // 1 = light, 0 = dark
+    return ui.PlatformDispatcher.instance.platformBrightness ==
+        ui.Brightness.dark;
+  }
+
+  UiBrightness get _brightness =>
+      resolveBrightness(_settings.themeMode, _systemIsDark);
+
+  bool get _darkUi => _brightness == UiBrightness.dark;
+
+  /// Keeps the native (non-client) title bar in sync with the Flutter theme,
+  /// including a manual light/dark override.
+  void _applyTitlebar() {
+    if (_nativeReady) native.NativeApi.setTitlebarDark(_darkUi);
+  }
+
+  /// Re-reads the OS state and applies everything that can change live:
+  /// Windows theme, virtual-desktop bounds, DPI factor and cached native
+  /// window geometry. A frozen overlay is re-captured with the new metrics.
+  void _checkForChanges() {
+    if (!_nativeReady || !mounted) return;
+    final nextDisplay = _readDisplay();
+    final nextDark = _readSystemDark();
+    final reaction = classifyDisplayChange(
+        _display, nextDisplay, _phase == Phase.selecting);
+    final themeChanged = nextDark != _systemIsDark;
+    if (reaction == DisplayReaction.none && !themeChanged) return;
+
+    setState(() {
+      _display = nextDisplay;
+      _systemIsDark = nextDark;
+    });
+    if (themeChanged) _applyTitlebar();
+    if (reaction == DisplayReaction.none) return;
+
+    // Cached launcher geometry (saved in physical pixels the first time we
+    // entered overlay mode) would restore a wrongly sized window at the new
+    // DPI. Re-scale it now, then use the fresh bounds for the next capture.
+    native.NativeApi.applyDisplayChange();
+    ShotActions.outputScale = nextDisplay.exportScale;
+    if (reaction == DisplayReaction.restartCapture) {
+      _scheduleRecapture();
+    } else {
+      _toastMessage(
+          '显示已更新：${nextDisplay.resolutionLabel} · ${nextDisplay.scaleLabel}（无需重启）');
+    }
+  }
+
+  void _scheduleRecapture() {
+    _displayDebounce?.cancel();
+    final mode = _mode;
+    // Windows sends a burst of display messages while the mode settles.
+    // Debounce so we re-freeze the desktop once, with the final metrics.
+    _displayDebounce = Timer(const Duration(milliseconds: 650), () {
+      if (!mounted || _phase != Phase.selecting || _busy) return;
+      _closeOverlay();
+      _toastMessage('显示配置已变化，已按新分辨率重新截图');
+      _startCapture(mode);
+    });
+  }
+
+  @override
+  void didChangeMetrics() {
+    // Flutter reports a new devicePixelRatio / view size here. Re-checking
+    // the native fingerprint avoids reacting to the overlay's own resize.
+    _checkForChanges();
   }
 
   /// Pushes every persisted preference into the native side (and into the
@@ -120,7 +223,18 @@ class _SunshotAppState extends State<SunshotApp> {
     setState(() => _settings = next);
     next.save();
     _applyNativeSettings();
-    if (previous.startMinimized != next.startMinimized) {
+    if (previous.themeMode != next.themeMode) {
+      _applyTitlebar();
+      _toastMessage(switch (next.themeMode) {
+        AppThemeMode.system => '界面主题：跟随 Windows（自动切换）',
+        AppThemeMode.light => '界面主题：浅色',
+        AppThemeMode.dark => '界面主题：深色',
+      });
+    } else if (previous.autoCopyToClipboard != next.autoCopyToClipboard) {
+      _toastMessage(next.autoCopyToClipboard
+          ? '已开启：框选完成自动复制到剪贴板'
+          : '已关闭：自动复制到剪贴板');
+    } else if (previous.startMinimized != next.startMinimized) {
       _toastMessage(next.startMinimized
           ? '已开启：启动时最小化到托盘（下次启动生效）'
           : '已关闭：启动时显示主界面');
@@ -150,7 +264,10 @@ class _SunshotAppState extends State<SunshotApp> {
   @override
   void dispose() {
     _eventPump?.cancel();
+    _displayPump?.cancel();
+    _displayDebounce?.cancel();
     _toastTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
 
@@ -170,6 +287,11 @@ class _SunshotAppState extends State<SunshotApp> {
         break;
       case 'show':
         _showHome();
+        break;
+      case 'system':
+        // WM_DISPLAYCHANGE / WM_DPICHANGED / WM_SETTINGCHANGE: re-read
+        // display metrics and the Windows theme immediately.
+        _checkForChanges();
         break;
       case 'quit':
         native.NativeApi.unpinAll();
@@ -235,7 +357,11 @@ class _SunshotAppState extends State<SunshotApp> {
       native.NativeApi.hideWindow();
       await Future.delayed(const Duration(milliseconds: 180));
 
-      final screen = ScreenInfo.fromNative(native.NativeApi.screenInfo());
+      final rawScreen = native.NativeApi.screenInfo();
+      final screen = ScreenInfo.fromNative(rawScreen);
+      // Keep the watcher's baseline in sync: the capture uses exactly these
+      // bounds, so a later poll must not mistake them for a display change.
+      _display = DisplaySnapshot.fromNative(rawScreen);
       // Captures are physical pixels, Flutter selection is logical pixels.
       // Seed the export scale from the platform DPI; SelectionScreen refines
       // it from its real layout ratio once the overlay has been laid out.
@@ -371,6 +497,7 @@ class _SunshotAppState extends State<SunshotApp> {
                 onPinnedDone: _afterPin,
                 onCopyDone: _afterCopy,
                 copyClosesWindow: _settings.copyClosesWindow,
+                autoCopyToClipboard: _settings.autoCopyToClipboard,
                 showMagnifier: _settings.magnifier,
                 pixels: _pixels,
                 onPinned: _onPinned,
@@ -383,6 +510,8 @@ class _SunshotAppState extends State<SunshotApp> {
         page = HomeScreen(
           nativeReady: _nativeReady,
           settings: _settings,
+          display: _display,
+          systemIsDark: _systemIsDark,
           onSettingsChanged: _onSettingsChanged,
           onCapture: _startCapture,
           onHide: _hideToTray,
@@ -397,10 +526,9 @@ class _SunshotAppState extends State<SunshotApp> {
 
     return MaterialApp(
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        useMaterial3: true,
-        colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF2563EB)),
-      ),
+      theme: AppThemes.light(),
+      darkTheme: AppThemes.dark(),
+      themeMode: AppThemes.materialMode(_brightness),
       home: Stack(
         children: [
           page,

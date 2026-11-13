@@ -252,7 +252,10 @@ def verify_abi():
     check(os.path.isfile(DLL), "delivery DLL exists: " + DLL)
     lib = ctypes.CDLL(DLL)
     for name in ("sunshot_set_hotkeys", "sunshot_notify",
-                 "sunshot_raise_pins", "sunshot_copy_image"):
+                 "sunshot_raise_pins", "sunshot_copy_image",
+                 "sunshot_screen_info", "sunshot_system_theme",
+                 "sunshot_set_titlebar_theme",
+                 "sunshot_apply_display_change"):
         check(hasattr(lib, name), "export " + name)
 
     lib.sunshot_set_hotkeys.argtypes = [ctypes.c_int] * 7 + [ctypes.c_char_p]
