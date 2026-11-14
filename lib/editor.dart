@@ -24,9 +24,11 @@ const List<Color> _palette = [
 ///
 /// There is deliberately no page switch and no second OS window: the dimmed
 /// desktop, the selection border and the original screenshot stay where they
-/// are, and only the selected area becomes an editable canvas. Keyboard
+/// are, and only the selected area becomes an editable canvas. Annotation
 /// shortcuts are owned by [SelectionScreen] and forwarded here through an
-/// [InlineEditorState] key, so there is a single focus node in the tree.
+/// [InlineEditorState] key. The annotation text input is the ONE exception:
+/// it owns its own focus node while open, otherwise it never receives
+/// Backspace / Delete / Ctrl+Z (see [_startText]).
 class InlineEditor extends StatefulWidget {
   final ui.Image base;
   /// Logical rectangle of the selection, relative to the overlay.
@@ -45,6 +47,9 @@ class InlineEditor extends StatefulWidget {
   /// Burns the annotations into the crop so the selection toolbar's own
   /// copy / pin / save actions keep using the annotated image.
   final ValueChanged<ui.Image> onFinished;
+  /// Gives the keyboard back to the overlay when the text box closes, so the
+  /// annotation shortcuts (Del / Ctrl+Z / Ctrl+Y / Esc) keep working.
+  final VoidCallback onTextInputClosed;
   final void Function(int id, Uint8List png) onPinned;
   final ValueChanged<String> onToast;
 
@@ -60,6 +65,7 @@ class InlineEditor extends StatefulWidget {
     required this.onPinnedDone,
     required this.onCopyDone,
     required this.onFinished,
+    required this.onTextInputClosed,
     required this.onPinned,
     required this.onToast,
   });
@@ -87,6 +93,12 @@ class InlineEditorState extends State<InlineEditor> {
   bool _busy = false;
 
   final TextEditingController _textController = TextEditingController();
+  /// The overlay's Focus is created BEFORE this widget, so EditableText's
+  /// `autofocus` (which calls `FocusScope.autofocus`) is a no-op: the scope
+  /// already has a focused child and the field never gets the keyboard.
+  /// Claiming it explicitly is what makes Backspace / Delete / Ctrl+Z etc.
+  /// reach Flutter's built-in text-editing shortcuts.
+  final FocusNode _textFocus = FocusNode(debugLabel: 'annotationTextInput');
   Offset? _textAnchor;
 
   double get _scale =>
@@ -99,6 +111,7 @@ class InlineEditorState extends State<InlineEditor> {
   @override
   void dispose() {
     _textController.dispose();
+    _textFocus.dispose();
     super.dispose();
   }
 
@@ -146,6 +159,7 @@ class InlineEditorState extends State<InlineEditor> {
       _textAnchor = null;
       _textController.clear();
     });
+    widget.onTextInputClosed();
   }
 
   /// Burns the annotations into the crop and returns to the selection toolbar.
@@ -259,12 +273,19 @@ class InlineEditorState extends State<InlineEditor> {
     _textAnchor = _toImage(local);
     _textController.clear();
     setState(() {});
+    // The field is only mounted by the rebuild above, so wait for the next
+    // frame before asking for focus. Without this the capture overlay keeps
+    // the keyboard and swallows Backspace as "delete selected annotation".
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && isTextEditing) _textFocus.requestFocus();
+    });
   }
 
   void _commitText() {
     final anchor = _textAnchor;
+    if (anchor == null) return;
     final text = _textController.text.trim();
-    if (anchor != null && text.isNotEmpty) {
+    if (text.isNotEmpty) {
       _pushUndo();
       _annos.add(TextAnnotation(
           nextAnnotationId(), _color, 1, anchor, text, _fontSize));
@@ -272,6 +293,7 @@ class InlineEditorState extends State<InlineEditor> {
     _textAnchor = null;
     _textController.clear();
     setState(() {});
+    widget.onTextInputClosed();
   }
 
   // ---- Export actions ----
@@ -455,7 +477,9 @@ class InlineEditorState extends State<InlineEditor> {
                 height: 38,
                 child: TextField(
                   controller: _textController,
-                  autofocus: true,
+                  // Focus is claimed explicitly in _startText; EditableText's
+                  // autofocus is a no-op while the overlay already owns one.
+                  focusNode: _textFocus,
                   maxLines: 1,
                   cursorColor: c.accent,
                   style: TextStyle(color: c.text, fontSize: 12),

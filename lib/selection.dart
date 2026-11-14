@@ -88,14 +88,18 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   /// The loupe follows the mouse without rebuilding the full-screen painter.
   final ValueNotifier<Offset?> _cursor = ValueNotifier<Offset?>(null);
-  /// Single focus owner: SelectionScreen forwards annotation shortcuts to the
-  /// inline editor through this key.
+  /// Single focus owner for the overlay chrome: SelectionScreen forwards
+  /// annotation shortcuts to the inline editor through this key. The only
+  /// other focusable widget is the annotation text field, which borrows the
+  /// keyboard while open and hands it back through `onTextInputClosed`.
   final GlobalKey<InlineEditorState> _editorKey =
       GlobalKey<InlineEditorState>();
+  final FocusNode _overlayFocus = FocusNode(debugLabel: 'captureOverlay');
 
   @override
   void dispose() {
     _cursor.dispose();
+    _overlayFocus.dispose();
     super.dispose();
   }
 
@@ -342,15 +346,15 @@ class _SelectionScreenState extends State<SelectionScreen> {
   @override
   Widget build(BuildContext context) {
     return Focus(
+      focusNode: _overlayFocus,
       autofocus: true,
       onKeyEvent: (node, event) {
         if (event is KeyDownEvent) {
           final editor = _editorKey.currentState;
           if (_editing) {
-            // One focus node owns the whole overlay; annotation shortcuts are
-            // forwarded to the inline editor so it needs no Focus of its own.
+            final textEditing = editor?.isTextEditing ?? false;
             if (event.logicalKey == LogicalKeyboardKey.escape) {
-              if (editor?.isTextEditing ?? false) {
+              if (textEditing) {
                 editor!.cancelText();
               } else {
                 // Esc keeps the annotations: finishing burns them into the
@@ -359,6 +363,12 @@ class _SelectionScreenState extends State<SelectionScreen> {
               }
               return KeyEventResult.handled;
             }
+            // While the annotation text box owns the keyboard, let Flutter's
+            // own text-editing shortcuts handle Backspace / Delete / arrows /
+            // Ctrl+A / Ctrl+Z. Swallowing them here used to make the input
+            // box unable to delete characters AND silently delete the
+            // selected annotation at the same time.
+            if (textEditing) return KeyEventResult.ignored;
             if (event.logicalKey == LogicalKeyboardKey.delete ||
                 event.logicalKey == LogicalKeyboardKey.backspace) {
               editor?.deleteSelected();
@@ -544,6 +554,9 @@ class _SelectionScreenState extends State<SelectionScreen> {
                       onPinnedDone: widget.onPinnedDone,
                       onCopyDone: widget.onCopyDone,
                       onFinished: _onFinished,
+                      onTextInputClosed: () {
+                        if (mounted) _overlayFocus.requestFocus();
+                      },
                       onPinned: widget.onPinned,
                       onToast: widget.onToast,
                     ),

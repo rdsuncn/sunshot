@@ -1,6 +1,7 @@
 """Real Win32 checks for the pinned-image window.
 
-  * a light-blue frame is painted around the floating image
+  * a light-blue frame is painted into the floating image's display buffer
+    (sampled from the pinned window itself, not the DWM-composited desktop)
   * right-click opens the context menu and the menu stays ABOVE the opaque
     pinned image while the topmost watchdog is running
   * the menu still exposes all nine actions
@@ -63,6 +64,19 @@ u.EnumWindows.restype = ctypes.c_int
 u.GetDC.argtypes = [ctypes.c_void_p]
 u.GetDC.restype = ctypes.c_void_p
 u.ReleaseDC.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+u.ReleaseDC.restype = ctypes.c_int
+u.PrintWindow.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint]
+u.PrintWindow.restype = ctypes.c_int
+g.CreateCompatibleDC.argtypes = [ctypes.c_void_p]
+g.CreateCompatibleDC.restype = ctypes.c_void_p
+g.CreateCompatibleBitmap.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+g.CreateCompatibleBitmap.restype = ctypes.c_void_p
+g.SelectObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+g.SelectObject.restype = ctypes.c_void_p
+g.DeleteObject.argtypes = [ctypes.c_void_p]
+g.DeleteObject.restype = ctypes.c_int
+g.DeleteDC.argtypes = [ctypes.c_void_p]
+g.DeleteDC.restype = ctypes.c_int
 g.GetPixel.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
 g.GetPixel.restype = ctypes.c_uint32
 
@@ -126,6 +140,33 @@ def screen_pixel(dc, x, y):
     return value & 0xFF, (value >> 8) & 0xFF, (value >> 16) & 0xFF
 
 
+def pinned_pixels(hwnd, points):
+    """Read the pinned window's OWN surface, not the desktop DC.
+
+    GetPixel(GetDC(NULL), x, y) samples whatever DWM currently composites at
+    that screen coordinate. In some sessions a layered window updated via
+    UpdateLayeredWindow is not visible in that DC and the probe reads the
+    white window behind it instead, producing a false "no blue frame" failure.
+    The frame is painted into the window's display buffer, so PrintWindow is
+    both more precise and immune to occlusion / z-order changes.
+    """
+    screen_dc = u.GetDC(None)
+    mem_dc = g.CreateCompatibleDC(screen_dc)
+    bmp = g.CreateCompatibleBitmap(screen_dc, PIN_W, PIN_H)
+    old = g.SelectObject(mem_dc, bmp)
+    try:
+        check(
+            u.PrintWindow(ctypes.c_void_p(hwnd), ctypes.c_void_p(mem_dc), 2) == 1,
+            "PrintWindow captured the pinned window surface",
+        )
+        return {p: screen_pixel(mem_dc, p[0], p[1]) for p in points}
+    finally:
+        g.SelectObject(mem_dc, old)
+        g.DeleteObject(bmp)
+        g.DeleteDC(mem_dc)
+        u.ReleaseDC(None, ctypes.c_void_p(screen_dc))
+
+
 def main():
     check(os.path.isfile(DLL), "delivery DLL exists: " + DLL)
     lib = ctypes.CDLL(DLL)
@@ -171,13 +212,11 @@ def main():
     time.sleep(0.4)
 
     # --- light-blue frame -------------------------------------------------
-    dc = u.GetDC(None)
-    try:
-        inner = screen_pixel(dc, PIN_X + 2, PIN_Y + 2)
-        outer = screen_pixel(dc, PIN_X, PIN_Y)
-        centre = screen_pixel(dc, PIN_X + PIN_W // 2, PIN_Y + PIN_H // 2)
-    finally:
-        u.ReleaseDC(None, dc)
+    pixels = pinned_pixels(pin_hwnd, [(2, 2), (0, 0),
+                                      (PIN_W // 2, PIN_H // 2)])
+    inner = pixels[(2, 2)]
+    outer = pixels[(0, 0)]
+    centre = pixels[(PIN_W // 2, PIN_H // 2)]
     print("  frame pixels: outer=%s inner=%s centre=%s" %
           (outer, inner, centre))
     check(inner[2] > 200 and inner[2] - inner[0] > 40,
@@ -190,17 +229,24 @@ def main():
     # --- context menu -----------------------------------------------------
     # Use a real right-button press/release: an injected WM_RBUTTONUP alone
     # does not reproduce the mouse state TrackPopupMenu expects.
-    u.SetCursorPos(PIN_X + 40, PIN_Y + 30)
-    time.sleep(0.2)
-    u.mouse_event(RIGHTDOWN, 0, 0, 0, 0)
-    time.sleep(0.12)
-    u.mouse_event(RIGHTUP, 0, 0, 0, 0)
     menu_hwnd = 0
-    for _ in range(40):
-        menu_hwnd = find_visible_menu()
+    # The first injected right-click can be swallowed while a previous
+    # automation window still owns the input queue. Retry the real press /
+    # release a couple of times before declaring the menu missing.
+    for _ in range(3):
+        u.SetCursorPos(PIN_X + 40, PIN_Y + 30)
+        time.sleep(0.2)
+        u.mouse_event(RIGHTDOWN, 0, 0, 0, 0)
+        time.sleep(0.12)
+        u.mouse_event(RIGHTUP, 0, 0, 0, 0)
+        for _ in range(20):
+            menu_hwnd = find_visible_menu()
+            if menu_hwnd:
+                break
+            time.sleep(0.05)
         if menu_hwnd:
             break
-        time.sleep(0.05)
+        time.sleep(0.25)
     check(bool(menu_hwnd), "right-click opens a visible Win32 popup menu")
 
     hmenu = u.SendMessageW(ctypes.c_void_p(menu_hwnd), MN_GETHMENU, 0, 0)

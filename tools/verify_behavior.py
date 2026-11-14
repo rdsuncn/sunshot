@@ -93,7 +93,7 @@ LEFTDOWN, LEFTUP = 0x0002, 0x0004
 WM_COMMAND = 0x0111
 CMD_FULL, CMD_SHOW, CMD_QUIT = 102, 103, 105
 KEYUP, VK_ESCAPE, VK_CONTROL, VK_MENU, VK_F9 = 0x0002, 0x1B, 0x11, 0x12, 0x78
-VK_A, VK_RETURN = 0x41, 0x0D
+VK_A, VK_RETURN, VK_BACK = 0x41, 0x0D, 0x08
 
 
 def check(ok, message):
@@ -422,6 +422,15 @@ def verify_exe():
         check(visible(main), "annotate keeps the frozen overlay visible")
         check(windows_before == 1 and count_main_windows(proc.pid) == 1,
               "inline annotation creates no second window")
+        # Outside the text box Backspace is the "delete selected annotation"
+        # shortcut. It must stay handled by the overlay and leave the capture
+        # alive; Backspace INSIDE the text box cannot be driven by synthetic
+        # mouse clicks here, so it is covered by the real widget tree in
+        # test/annotation_text_backspace_test.dart.
+        press_combo([VK_BACK], main)
+        time.sleep(0.4)
+        check(visible(main) and count_main_windows(proc.pid) == 1,
+              "Backspace in annotation mode keeps the overlay healthy")
         press_combo([VK_ESCAPE], main)
         # Esc burns the annotations into the crop (another full-size GPU
         # composite) before returning to the toolbar; wait for it to settle.
