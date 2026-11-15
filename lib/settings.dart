@@ -45,6 +45,9 @@ class AppSettings {
   /// confirmed, without waiting for Enter / the toolbar button. The overlay
   /// deliberately stays open so annotations / pin / save are still possible.
   bool autoCopyToClipboard;
+  /// Registers the current executable in HKCU\...\Run so Windows starts
+  /// Sunshot after sign-in. No elevation needed; works for portable builds.
+  bool launchAtStartup;
   AppThemeMode themeMode;
   List<HotkeyBinding> hotkeys;
 
@@ -55,6 +58,7 @@ class AppSettings {
     required this.printScreenHotkey,
     required this.magnifier,
     required this.autoCopyToClipboard,
+    required this.launchAtStartup,
     required this.themeMode,
     required this.hotkeys,
   });
@@ -66,6 +70,7 @@ class AppSettings {
         printScreenHotkey: true,
         magnifier: true,
         autoCopyToClipboard: false,
+        launchAtStartup: false,
         themeMode: AppThemeMode.system,
         hotkeys: List<HotkeyBinding>.of(HotkeyBinding.defaults),
       );
@@ -77,6 +82,7 @@ class AppSettings {
     bool? printScreenHotkey,
     bool? magnifier,
     bool? autoCopyToClipboard,
+    bool? launchAtStartup,
     AppThemeMode? themeMode,
     List<HotkeyBinding>? hotkeys,
   }) =>
@@ -89,6 +95,7 @@ class AppSettings {
         magnifier: magnifier ?? this.magnifier,
         autoCopyToClipboard:
             autoCopyToClipboard ?? this.autoCopyToClipboard,
+        launchAtStartup: launchAtStartup ?? this.launchAtStartup,
         themeMode: themeMode ?? this.themeMode,
         hotkeys: hotkeys == null
             ? List<HotkeyBinding>.of(this.hotkeys)
@@ -102,6 +109,7 @@ class AppSettings {
         'printScreenHotkey': printScreenHotkey,
         'magnifier': magnifier,
         'autoCopyToClipboard': autoCopyToClipboard,
+        'launchAtStartup': launchAtStartup,
         'themeMode': themeMode.storageName,
         'hotkeys': hotkeys.map((h) => h.toJson()).toList(),
       };
@@ -130,6 +138,7 @@ class AppSettings {
       printScreenHotkey: flag('printScreenHotkey', true),
       magnifier: flag('magnifier', true),
       autoCopyToClipboard: flag('autoCopyToClipboard', false),
+      launchAtStartup: flag('launchAtStartup', false),
       themeMode: AppThemeMode.parse(json['themeMode']),
       hotkeys: parsed,
     );
@@ -148,15 +157,34 @@ class AppSettings {
             ' 不能使用相同的 ${h.label}';
       }
       seen[h.identity] = i;
-      // Win+L is grabbed by Windows itself and can never be registered.
-      if (h.mods == modWin && h.vk == 0x4C) {
-        return 'Win + L 由系统锁定，请换一个组合';
-      }
+      // Win+L and Win+PrintScreen are grabbed by Windows itself and can
+      // never be registered (RegisterHotKey returns 1409).
+      final reserved = systemReservedHotkeyReason(h.mods, h.vk);
+      if (reserved != null) return reserved;
     }
     return null;
   }
 
+  /// Portable packages ship an empty `portable.txt` next to the executable.
+  /// Its presence switches the settings file to the program directory, so a
+  /// copied folder carries its own preferences and leaves nothing behind in
+  /// the user profile. The development / CI bundle has no such marker and
+  /// keeps using `%APPDATA%` (which the end-to-end scripts override).
+  static Directory? portableRoot() {
+    try {
+      final exeDir = File(Platform.resolvedExecutable).parent;
+      if (File('${exeDir.path}/portable.txt').existsSync()) return exeDir;
+    } catch (_) {
+      // resolvedExecutable is unavailable on some embedders: fall back.
+    }
+    return null;
+  }
+
+  static bool get isPortable => portableRoot() != null;
+
   static File settingsFile() {
+    final portable = portableRoot();
+    if (portable != null) return File('${portable.path}/settings.json');
     final appData = Platform.environment['APPDATA'];
     final base = (appData != null && appData.isNotEmpty)
         ? appData

@@ -293,8 +293,15 @@ def verify_abi():
                  "sunshot_raise_pins", "sunshot_copy_image",
                  "sunshot_screen_info", "sunshot_system_theme",
                  "sunshot_set_titlebar_theme",
-                 "sunshot_apply_display_change"):
+                 "sunshot_apply_display_change",
+                 "sunshot_autostart_enabled", "sunshot_set_autostart"):
         check(hasattr(lib, name), "export " + name)
+
+    lib.sunshot_autostart_enabled.argtypes = []
+    lib.sunshot_autostart_enabled.restype = ctypes.c_int
+    state = lib.sunshot_autostart_enabled()
+    check(state in (-1, 0, 1),
+          "sunshot_autostart_enabled is read-only smoke safe (state=%d)" % state)
 
     lib.sunshot_set_hotkeys.argtypes = [ctypes.c_int] * 7 + [ctypes.c_char_p]
     lib.sunshot_set_hotkeys.restype = ctypes.c_int

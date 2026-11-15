@@ -64,6 +64,53 @@ void main() {
   ]);
   check(winL.hotkeyConflict() != null, 'Win+L rejected');
 
+  // 4b. PrintScreen combinations. Windows delivers no WM_KEYDOWN for this
+  // key, so it is recorded via the explicit modifier picker / key-up capture.
+  check(isPrintScreenKey(0x00100000608, 'Print Screen'),
+      'Print Screen recognised by Flutter logical id');
+  check(isPrintScreenKey(0x00100000509, ''),
+      'Print Screen recognised by alternate embedder id');
+  check(!isPrintScreenKey(0x61, 'a'), 'a letter is not Print Screen');
+  check(const HotkeyBinding(modControl, vkPrintScreen).label ==
+      'Ctrl + Print Screen', 'Ctrl + Print Screen label');
+  check(
+      const HotkeyBinding(modControl | modShift, vkPrintScreen).label ==
+          'Ctrl + Shift + Print Screen',
+      'multi-modifier Print Screen label');
+  check(systemReservedHotkeyReason(modWin, vkPrintScreen) != null,
+      'Win + Print Screen is reserved by Windows');
+  check(systemReservedHotkeyReason(modWin, 0x4C) != null,
+      'Win + L is reserved by Windows');
+  check(systemReservedHotkeyReason(modControl, vkPrintScreen) == null,
+      'Ctrl + Print Screen is registerable');
+  check(systemReservedHotkeyReason(modControl | modWin, vkPrintScreen) == null,
+      'Ctrl + Win + Print Screen is registerable');
+  final prtsc = defaults.copyWith(hotkeys: <HotkeyBinding>[
+    const HotkeyBinding(modControl, vkPrintScreen),
+    HotkeyBinding.windowDefault,
+    HotkeyBinding.fullDefault,
+  ]);
+  check(prtsc.hotkeyConflict() == null,
+      'Ctrl + Print Screen can be assigned to an action');
+  final prtscRestored = AppSettings.fromJson(
+      jsonDecode(jsonEncode(prtsc.toJson())) as Map<String, dynamic>);
+  check(prtscRestored.hotkeys[0].label == 'Ctrl + Print Screen',
+      'Ctrl + Print Screen survives JSON round trip');
+  final winPrtSc = defaults.copyWith(hotkeys: <HotkeyBinding>[
+    const HotkeyBinding(modWin, vkPrintScreen),
+    HotkeyBinding.windowDefault,
+    HotkeyBinding.fullDefault,
+  ]);
+  check(winPrtSc.hotkeyConflict() != null,
+      'Win + Print Screen is rejected by settings validation');
+  final duplicatePrtSc = defaults.copyWith(hotkeys: <HotkeyBinding>[
+    const HotkeyBinding(modControl, vkPrintScreen),
+    const HotkeyBinding(modControl, vkPrintScreen),
+    HotkeyBinding.fullDefault,
+  ]);
+  check(duplicatePrtSc.hotkeyConflict() != null,
+      'two actions cannot both claim Ctrl + Print Screen');
+
   // 5. JSON round trip, including a disabled binding and toggled flags.
   final custom = defaults.copyWith(
     startMinimized: false,

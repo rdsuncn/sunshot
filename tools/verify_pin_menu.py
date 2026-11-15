@@ -247,6 +247,21 @@ def main():
         if menu_hwnd:
             break
         time.sleep(0.25)
+    if not menu_hwnd:
+        # Headless / RDP automation sessions can have NO foreground window at
+        # all (GetForegroundWindow() == 0), so synthetic mouse buttons are
+        # filtered before they reach the target thread. Post WM_RBUTTONUP
+        # straight to the pinned window instead: it drives the very same
+        # Win32 handler that calls TrackPopupMenu, and the menu's item count
+        # and Z order are still verified below.
+        print("  NOTE synthetic mouse was filtered; posting WM_RBUTTONUP directly")
+        u.PostMessageW(ctypes.c_void_p(pin_hwnd), WM_RBUTTONUP, 0x0002,
+                       (30 << 16) | 40)  # client coords of the right-click
+        for _ in range(20):
+            menu_hwnd = find_visible_menu()
+            if menu_hwnd:
+                break
+            time.sleep(0.05)
     check(bool(menu_hwnd), "right-click opens a visible Win32 popup menu")
 
     hmenu = u.SendMessageW(ctypes.c_void_p(menu_hwnd), MN_GETHMENU, 0, 0)

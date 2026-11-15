@@ -4,6 +4,7 @@
 //! without any code generator. All Win32 windows owned by this library live
 //! on a single background thread which also owns the message loop.
 
+mod autostart;
 mod capture;
 mod clipboard;
 mod hotkeys;
@@ -104,6 +105,22 @@ pub extern "C" fn sunshot_set_titlebar_theme(dark: i32) -> i32 {
 pub extern "C" fn sunshot_apply_display_change() -> i32 {
     windowctl::on_display_change();
     1
+}
+
+/// Reads the per-user "launch at startup" state.
+/// 1 = registered in HKCU\...\Run, 0 = absent, -1 = registry unavailable.
+#[no_mangle]
+pub extern "C" fn sunshot_autostart_enabled() -> i32 {
+    autostart::is_enabled()
+}
+
+/// Enables / disables launch at startup. `exe_path` is a NUL-terminated UTF-8
+/// absolute path to the executable (ignored when disabling). Dart passes
+/// `Platform.resolvedExecutable` so a portable install can be moved and the
+/// Run command is refreshed on the next launch. Returns 1 on success.
+#[no_mangle]
+pub extern "C" fn sunshot_set_autostart(enabled: i32, exe_path: *const c_char) -> i32 {
+    autostart::set_enabled(enabled != 0, exe_path)
 }
 
 /// JSON array of selectable top level windows (physical screen coordinates).

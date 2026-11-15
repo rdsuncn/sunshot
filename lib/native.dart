@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:ffi';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:ffi/ffi.dart';
@@ -52,6 +53,7 @@ typedef _SetHotkeysN = Int32 Function(
     Int32, Int32, Int32, Int32, Int32, Int32, Int32, Pointer<Uint8>);
 typedef _NotifyN = Int32 Function(Pointer<Uint8>);
 typedef _SetTitlebarN = Int32 Function(Int32);
+typedef _SetAutostartN = Int32 Function(Int32, Pointer<Uint8>);
 
 // Dart-facing signatures.
 typedef _InitD = int Function();
@@ -74,6 +76,7 @@ typedef _SetHotkeysD = int Function(
     int, int, int, int, int, int, int, Pointer<Uint8>);
 typedef _NotifyD = int Function(Pointer<Uint8>);
 typedef _SetTitlebarD = int Function(int);
+typedef _SetAutostartD = int Function(int, Pointer<Uint8>);
 
 class NativeApi {
   NativeApi._();
@@ -107,6 +110,8 @@ class NativeApi {
   static late final _SimpleD _systemTheme;
   static late final _SetTitlebarD _setTitlebarTheme;
   static late final _SimpleD _applyDisplayChange;
+  static late final _SimpleD _autostartEnabled;
+  static late final _SetAutostartD _setAutostart;
 
   static bool _ready = false;
   static bool get ready => _ready;
@@ -183,6 +188,17 @@ class NativeApi {
       _setTitlebarTheme = (int dark) => 0;
       _applyDisplayChange = () => 0;
     }
+    try {
+      _autostartEnabled = _lib.lookupFunction<_SimpleN, _SimpleD>(
+          'sunshot_autostart_enabled');
+      _setAutostart = _lib.lookupFunction<_SetAutostartN, _SetAutostartD>(
+          'sunshot_set_autostart');
+    } catch (_) {
+      // Older DLL: report "unknown" and refuse the toggle instead of writing
+      // a Run entry we cannot remove later.
+      _autostartEnabled = () => -1;
+      _setAutostart = (int enabled, Pointer<Uint8> path) => 0;
+    }
     _init();
     _ready = true;
     return true;
@@ -245,6 +261,20 @@ class NativeApi {
   /// Applies the immersive dark/light title bar to the Flutter window.
   static bool setTitlebarDark(bool dark) =>
       _ready && _setTitlebarTheme(dark ? 1 : 0) != 0;
+
+  /// Raw HKCU\...\Run state: 1 = registered, 0 = absent, -1 = unavailable.
+  static int autostartEnabled() => _ready ? _autostartEnabled() : -1;
+
+  /// Registers / removes the per-user startup entry. The native side quotes
+  /// and canonicalises [Platform.resolvedExecutable], so this also repairs a
+  /// stale path after a portable install has been moved to a new folder.
+  static bool setLaunchAtStartup(bool enabled) {
+    if (!_ready) return false;
+    final path = Platform.resolvedExecutable.toNativeUtf8();
+    final ok = _setAutostart(enabled ? 1 : 0, path.cast<Uint8>());
+    malloc.free(path);
+    return ok != 0;
+  }
 
   /// Tells the native side to discard DPI-dependent cached window geometry.
   static bool applyDisplayChange() =>

@@ -36,6 +36,10 @@ migrate_working_dir/
 # Rust build artifacts (the DLL is copied into the Flutter bundle by CMake).
 /native/target/
 
+# Generated portable download packages (binary deliverables, not source).
+/dist/
+/build/portable/
+
 # Symbolication related
 app.*.symbols
 

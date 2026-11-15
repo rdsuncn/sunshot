@@ -17,6 +17,16 @@ Future<HotkeyBinding?> showHotkeyRecorder(
   );
 }
 
+/// Modifier chips offered for PrintScreen. Windows does not deliver a
+/// key-down for that key, so it cannot be recorded by pressing it alone.
+const List<(int flag, String name)> _printScreenModifiers =
+    <(int flag, String name)>[
+  (modControl, 'Ctrl'),
+  (modAlt, 'Alt'),
+  (modShift, 'Shift'),
+  (modWin, 'Win'),
+];
+
 class HotkeyRecorderDialog extends StatefulWidget {
   final String title;
   final String current;
@@ -36,6 +46,8 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
   String _hint = '请按下新的组合键…';
   String _pressed = '';
   bool _error = false;
+  bool _finished = false;
+  int _printScreenMods = modControl;
 
   @override
   void initState() {
@@ -49,6 +61,16 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
   void dispose() {
     _focus.dispose();
     super.dispose();
+  }
+
+  int _currentMods() {
+    final hw = HardwareKeyboard.instance;
+    var mods = 0;
+    if (hw.isControlPressed) mods |= modControl;
+    if (hw.isAltPressed) mods |= modAlt;
+    if (hw.isShiftPressed) mods |= modShift;
+    if (hw.isMetaPressed) mods |= modWin;
+    return mods;
   }
 
   String _modifierText() {
@@ -68,10 +90,33 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
     });
   }
 
+  void _commit(HotkeyBinding binding) {
+    // Some embedders synthesise a key-down for PrintScreen as well, so both
+    // the key-up path and the normal key-down path can reach this dialog.
+    if (_finished) return;
+    _finished = true;
+    setState(() => _pressed = binding.label);
+    Navigator.pop(context, binding);
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     final label = key.keyLabel;
+
+    // PrintScreen has no WM_KEYDOWN on Windows; only the key-up reaches the
+    // window. Modifiers are still held at that moment, so the combination can
+    // be reconstructed from HardwareKeyboard.
+    if (event is KeyUpEvent && isPrintScreenKey(key.keyId, label)) {
+      final mods = _currentMods();
+      if (mods != 0 &&
+          systemReservedHotkeyReason(mods, vkPrintScreen) == null) {
+        _commit(HotkeyBinding(mods, vkPrintScreen));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+
+    if (event is! KeyDownEvent) return KeyEventResult.ignored;
 
     if (isModifierKey(key.keyId, label)) {
       setState(() {
@@ -82,12 +127,7 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
       return KeyEventResult.handled;
     }
 
-    final hw = HardwareKeyboard.instance;
-    var mods = 0;
-    if (hw.isControlPressed) mods |= modControl;
-    if (hw.isAltPressed) mods |= modAlt;
-    if (hw.isShiftPressed) mods |= modShift;
-    if (hw.isMetaPressed) mods |= modWin;
+    final mods = _currentMods();
 
     // A bare Escape cancels the dialog (Escape with modifiers can still be a
     // perfectly valid global hotkey).
@@ -105,10 +145,25 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
       _say('请至少按住一个 Ctrl / Alt / Shift / Win', error: true);
       return KeyEventResult.handled;
     }
-    final binding = HotkeyBinding(mods, vk);
-    setState(() => _pressed = binding.label);
-    Navigator.pop(context, binding);
+    final reserved = systemReservedHotkeyReason(mods, vk);
+    if (reserved != null) {
+      _say(reserved, error: true);
+      return KeyEventResult.handled;
+    }
+    _commit(HotkeyBinding(mods, vk));
     return KeyEventResult.handled;
+  }
+
+  String? get _printScreenReason =>
+      systemReservedHotkeyReason(_printScreenMods, vkPrintScreen);
+
+  String get _printScreenButtonLabel => _printScreenMods == 0
+      ? '请先勾选修饰键'
+      : '使用 ${hotkeyLabel(_printScreenMods, vkPrintScreen)}';
+
+  void _commitPrintScreen() {
+    if (_printScreenMods == 0 || _printScreenReason != null) return;
+    _commit(HotkeyBinding(_printScreenMods, vkPrintScreen));
   }
 
   @override
@@ -122,48 +177,108 @@ class _HotkeyRecorderDialogState extends State<HotkeyRecorderDialog> {
         title: Text('设置「${widget.title}」快捷键'),
         content: SizedBox(
           width: 380,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('当前：${widget.current}',
-                  style: TextStyle(fontSize: 12, color: context.ssMuted)),
-              const SizedBox(height: 14),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
-                decoration: BoxDecoration(
-                  color: context.ssAccentSurface,
-                  borderRadius: BorderRadius.circular(10),
-                  border: Border.all(
-                      color: _error ? context.ssError : context.ssAccent,
-                      width: 1.5),
-                ),
-                child: Text(
-                  _pressed.isEmpty ? '等待按键…' : _pressed,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.w700,
-                    color: context.ssAccentInk,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('当前：${widget.current}',
+                    style: TextStyle(fontSize: 12, color: context.ssMuted)),
+                const SizedBox(height: 14),
+                Container(
+                  width: double.infinity,
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 14, vertical: 18),
+                  decoration: BoxDecoration(
+                    color: context.ssAccentSurface,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                        color: _error ? context.ssError : context.ssAccent,
+                        width: 1.5),
+                  ),
+                  child: Text(
+                    _pressed.isEmpty ? '等待按键…' : _pressed,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.w700,
+                      color: context.ssAccentInk,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                _hint,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: _error ? context.ssError : context.ssText,
+                const SizedBox(height: 10),
+                Text(
+                  _hint,
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: _error ? context.ssError : context.ssText,
+                  ),
                 ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                '支持 A–Z、0–9、F1–F12、Print Screen、方向键等；'
-                '单独按 Esc 取消，带修饰键的 Esc 可设为快捷键。',
-                style: TextStyle(fontSize: 10.5, color: context.ssFaint),
-              ),
-            ],
+                const SizedBox(height: 6),
+                Text(
+                  '支持 A–Z、0–9、F1–F12、方向键等；单独按 Esc 取消，'
+                  '带修饰键的 Esc 可设为快捷键。',
+                  style: TextStyle(fontSize: 10.5, color: context.ssFaint),
+                ),
+                const Divider(height: 22),
+                Text('Print Screen 组合',
+                    style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: context.ssText)),
+                const SizedBox(height: 5),
+                Text(
+                  'Windows 不向应用发送该键的「按下」消息，无法像普通键那样录制。'
+                  '请勾选修饰键后点击按钮；也可以直接按住组合键、再松开 Print Screen。',
+                  style: TextStyle(fontSize: 10, color: context.ssFaint),
+                ),
+                const SizedBox(height: 9),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    for (final item in _printScreenModifiers)
+                      FilterChip(
+                        label: Text(item.$2,
+                            style: const TextStyle(fontSize: 11)),
+                        selected: (_printScreenMods & item.$1) != 0,
+                        onSelected: (on) => setState(() {
+                          _printScreenMods = on
+                              ? _printScreenMods | item.$1
+                              : _printScreenMods & ~item.$1;
+                        }),
+                        visualDensity: VisualDensity.compact,
+                        materialTapTargetSize:
+                            MaterialTapTargetSize.shrinkWrap,
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 9),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    key: const Key('printScreenCommit'),
+                    onPressed: (_printScreenMods == 0 ||
+                            _printScreenReason != null)
+                        ? null
+                        : _commitPrintScreen,
+                    icon: const Icon(Icons.add_photo_alternate_outlined,
+                        size: 16),
+                    label: Text(_printScreenButtonLabel,
+                        style: const TextStyle(fontSize: 12)),
+                  ),
+                ),
+                if (_printScreenReason != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Text(
+                      _printScreenReason!,
+                      style:
+                          TextStyle(fontSize: 10.5, color: context.ssError),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [

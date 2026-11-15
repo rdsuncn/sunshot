@@ -224,6 +224,33 @@ int vkFromLogicalKey(int keyId, String keyLabel) {
   return byLabel[keyLabel] ?? 0;
 }
 
+/// Windows never delivers a `WM_KEYDOWN` for `VK_SNAPSHOT`: the shell owns
+/// PrintScreen as a predefined hotkey (`IDHOT_SNAPDESKTOP` /
+/// `IDHOT_SNAPWINDOW`) and only a `WM_KEYUP` reaches ordinary windows.
+/// Flutter therefore sees a `KeyUpEvent` with no matching `KeyDownEvent`,
+/// which is why a recorder that only listens for key-down cannot capture
+/// Ctrl+PrintScreen. `RegisterHotKey` is the only way to intercept the key.
+bool isPrintScreenKey(int keyId, String keyLabel) =>
+    keyId == 0x00100000608 || // LogicalKeyboardKey.printScreen
+    keyId == 0x00100000509 || // alternate embedder id
+    keyLabel == 'Print Screen';
+
+/// Returns why Windows will refuse to register this combination, or null when
+/// it is usable. Verified against Win32 `RegisterHotKey` on Windows 11:
+/// `Win + PrintScreen` is owned by the OS ("save screenshot to Pictures") and
+/// always fails with ERROR_HOTKEY_ALREADY_REGISTERED (1409); `Win + L` is the
+/// lock-screen shortcut. Combinations such as Ctrl+Win+PrintScreen are not
+/// reserved and register normally.
+String? systemReservedHotkeyReason(int mods, int vk) {
+  if (mods == modWin && vk == 0x4C) {
+    return 'Win + L 由系统锁定，请换一个组合';
+  }
+  if (mods == modWin && vk == vkPrintScreen) {
+    return 'Win + Print Screen 由 Windows 保留（保存屏幕截图），请换一个组合';
+  }
+  return null;
+}
+
 /// True for keys that only act as modifiers (pressing one alone must not
 /// finish hotkey recording). Both the id and the label are checked because
 /// Flutter uses a separate id plane for physical modifier keys.

@@ -97,7 +97,25 @@ class _SunshotAppState extends State<SunshotApp>
       _applyNativeSettings();
       _applyTitlebar();
       _applyStartupVisibility();
+      _syncAutostart();
     });
+  }
+
+  /// Applies the persisted preference to HKCU\...\Run. Re-applying on every
+  /// launch also refreshes the absolute exe path, which is essential for a
+  /// portable install that was moved to a different folder after enabling it.
+  /// A stale or externally removed entry is repaired / cleaned up here too.
+  void _syncAutostart() {
+    if (!_nativeReady) return;
+    // A profile with no settings file is a fresh copy (or an isolated test
+    // run). It must not silently delete a startup entry belonging to another
+    // Sunshot install just because its own default is "off". Once the user
+    // touches any preference, the file exists and the choice is enforced.
+    if (!_settings.launchAtStartup &&
+        !AppSettings.settingsFile().existsSync()) {
+      return;
+    }
+    native.NativeApi.setLaunchAtStartup(_settings.launchAtStartup);
   }
 
   DisplaySnapshot _readDisplay() =>
@@ -220,6 +238,16 @@ class _SunshotAppState extends State<SunshotApp>
       return;
     }
     final previous = _settings;
+    // The registry write is the source of truth for the toggle: if a policy
+    // blocks HKCU\...\Run, keep the UI unchanged instead of pretending the
+    // option was saved.
+    final autostartChanged =
+        previous.launchAtStartup != next.launchAtStartup;
+    if (autostartChanged &&
+        !native.NativeApi.setLaunchAtStartup(next.launchAtStartup)) {
+      _toastMessage('开机自启设置失败：无法写入当前用户启动项（可能被系统策略阻止）');
+      return;
+    }
     setState(() => _settings = next);
     next.save();
     _applyNativeSettings();
@@ -234,6 +262,10 @@ class _SunshotAppState extends State<SunshotApp>
       _toastMessage(next.autoCopyToClipboard
           ? '已开启：框选完成自动复制到剪贴板'
           : '已关闭：自动复制到剪贴板');
+    } else if (autostartChanged) {
+      _toastMessage(next.launchAtStartup
+          ? '已开启：登录 Windows 后自动启动（便携版移动目录后启动一次会自动更新路径）'
+          : '已关闭：开机自动启动');
     } else if (previous.startMinimized != next.startMinimized) {
       _toastMessage(next.startMinimized
           ? '已开启：启动时最小化到托盘（下次启动生效）'

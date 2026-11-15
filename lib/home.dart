@@ -110,6 +110,28 @@ class HomeScreen extends StatelessWidget {
                   ),
                   Divider(height: 1, indent: 14, endIndent: 14),
                   SwitchListTile(
+                    value: settings.launchAtStartup,
+                    onChanged: nativeReady
+                        ? (v) => onSettingsChanged(
+                            settings.copyWith(launchAtStartup: v))
+                        : null,
+                    secondary: Icon(Icons.power_settings_new,
+                        color: context.ssAccent, size: 20),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                    title: Text('开机自动启动',
+                        style: TextStyle(
+                            color: context.ssText,
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600)),
+                    subtitle: Text(
+                      '登录 Windows 后自动在托盘启动；写入当前用户启动项，无需管理员权限。'
+                      '便携版移动目录后启动一次会自动更新路径，关闭开关即移除',
+                      style: TextStyle(fontSize: 10.5, color: context.ssMuted),
+                    ),
+                  ),
+                  Divider(height: 1, indent: 14, endIndent: 14),
+                  SwitchListTile(
                     value: settings.copyClosesWindow,
                     onChanged: (v) => onSettingsChanged(
                         settings.copyWith(copyClosesWindow: v)),
@@ -186,6 +208,26 @@ class HomeScreen extends StatelessWidget {
                       style: TextStyle(fontSize: 10.5, color: context.ssMuted),
                     ),
                   ),
+                  Divider(height: 1, indent: 14, endIndent: 14),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.folder_outlined,
+                            size: 14, color: context.ssFaint),
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '配置文件：${AppSettings.settingsFile().path}'
+                            '${AppSettings.isPortable ? '（便携模式）' : ''}',
+                            style: TextStyle(
+                                fontSize: 10, color: context.ssFaint),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ]),
                 const SizedBox(height: 20),
                 _SectionTitle('外观与显示'),
@@ -233,7 +275,7 @@ class HomeScreen extends StatelessWidget {
                         Expanded(
                           child: Text(
                             '点击热键按钮后直接按下组合键，至少带一个 Ctrl / Alt / Shift / Win；'
-                            '设置会立即生效并保存到本机。',
+                            'Print Screen 需在录制框里选择修饰键组合。设置立即生效并保存到本机。',
                             style: TextStyle(
                                 fontSize: 10, color: context.ssFaint),
                           ),
