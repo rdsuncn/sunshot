@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'annotations.dart';
 import 'app_theme.dart';
 import 'editor.dart';
 import 'magnifier.dart';
@@ -369,12 +370,18 @@ class _SelectionScreenState extends State<SelectionScreen> {
             // box unable to delete characters AND silently delete the
             // selected annotation at the same time.
             if (textEditing) return KeyEventResult.ignored;
+            final ctrl = HardwareKeyboard.instance.isControlPressed;
+            // Single-key tool switch, same idea as the C/A/P/S/R shortcuts on
+            // the selection toolbar. Never active with a modifier held.
+            if (!ctrl && event.logicalKey == LogicalKeyboardKey.keyM) {
+              editor?.selectTool(Tool.mosaic);
+              return KeyEventResult.handled;
+            }
             if (event.logicalKey == LogicalKeyboardKey.delete ||
                 event.logicalKey == LogicalKeyboardKey.backspace) {
               editor?.deleteSelected();
               return KeyEventResult.handled;
             }
-            final ctrl = HardwareKeyboard.instance.isControlPressed;
             if (ctrl && event.logicalKey == LogicalKeyboardKey.keyZ) {
               editor?.undo();
               return KeyEventResult.handled;

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'annotations.dart';
 import 'app_theme.dart';
+import 'mosaic.dart';
 import 'shot_actions.dart';
 
 /// Ink colours offered to the user. These are painted INTO the screenshot, so
@@ -79,6 +80,9 @@ class InlineEditorState extends State<InlineEditor> {
   Color _color = _palette[0];
   double _stroke = 4;
   final double _fontSize = 28;
+  /// Index into [mosaicBlocks]; 1 == 16px cells.
+  int _mosaicLevel = 1;
+  MosaicSource? _mosaics;
 
   List<Annotation> _annos = <Annotation>[];
   final List<List<Annotation>> _undoStack = <List<Annotation>>[];
@@ -106,13 +110,63 @@ class InlineEditorState extends State<InlineEditor> {
 
   bool get isTextEditing => _textAnchor != null;
 
+  /// Read-only views used by the `M` shortcut and by widget tests.
+  Tool get currentTool => _tool;
+  int get mosaicLevel => _mosaicLevel;
+  MosaicSource? get mosaicSource => _mosaics;
+  List<Annotation> get annotations => List<Annotation>.unmodifiable(_annos);
+
   Offset _toImage(Offset local) => Offset(local.dx / _scale, local.dy / _scale);
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareMosaics();
+  }
+
+  /// Builds one downsampled copy of the crop per mosaic cell size. The bitmaps
+  /// are tiny (a 3840x2160 capture becomes at most 480x270) and the whole
+  /// chain runs off the engine's image callbacks, so entering the editor only
+  /// costs one short synchronous pixel loop over a static frozen frame.
+  Future<void> _prepareMosaics() async {
+    try {
+      final data = await widget.base
+          .toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+      if (data == null || !mounted) return;
+      final src =
+          data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+      final images = <ui.Image?>[];
+      for (final block in mosaicBlocks) {
+        if (!mounted) break;
+        final raster = buildMosaicRaster(
+            src, widget.base.width, widget.base.height, block);
+        images.add(await ShotActions.decodeRgba(
+            raster.rgba, raster.width, raster.height));
+      }
+      if (!mounted) {
+        for (final image in images) {
+          image?.dispose();
+        }
+        return;
+      }
+      setState(() => _mosaics = MosaicSource(images));
+    } catch (_) {
+      // MosaicAnnotation.draw fails closed (an opaque block) when no source
+      // is available, so a failed preparation never exposes raw pixels.
+    }
+  }
 
   @override
   void dispose() {
     _textController.dispose();
     _textFocus.dispose();
+    _mosaics?.dispose();
     super.dispose();
+  }
+
+  void selectTool(Tool tool) {
+    if (!mounted) return;
+    setState(() => _tool = tool);
   }
 
   // ---- Keyboard-forwarded commands (called by SelectionScreen) ----
@@ -228,10 +282,34 @@ class InlineEditorState extends State<InlineEditor> {
           _draft = PenAnnotation(
               0, _color, _stroke, List<Offset>.of(_penPoints));
           break;
+        case Tool.mosaic:
+          _draft = _mosaicDraft(start, p);
+          break;
         case Tool.text:
           break;
       }
     });
+  }
+
+  /// Snaps the dragged box to the current cell grid (outwards, so a little
+  /// more of the sensitive area is always covered) and clamps it to the crop.
+  MosaicAnnotation _mosaicDraft(Offset from, Offset to) {
+    final block = mosaicBlocks[_mosaicLevel];
+    final grid = snapRectToGrid(from.dx, from.dy, to.dx, to.dy, block);
+    final w = widget.base.width.toDouble();
+    final h = widget.base.height.toDouble();
+    return MosaicAnnotation(
+      0,
+      Colors.transparent,
+      1,
+      Rect.fromLTRB(
+        grid.left.clamp(0.0, w),
+        grid.top.clamp(0.0, h),
+        grid.right.clamp(0.0, w),
+        grid.bottom.clamp(0.0, h),
+      ),
+      _mosaicLevel,
+    );
   }
 
   void _onPanEnd() {
@@ -257,6 +335,11 @@ class InlineEditorState extends State<InlineEditor> {
         valid = draft.points.length > 1;
         rebuilt = PenAnnotation(
             nextAnnotationId(), draft.color, draft.stroke, draft.points);
+      } else if (draft is MosaicAnnotation) {
+        valid = draft.rect.width >= draft.block &&
+            draft.rect.height >= draft.block;
+        rebuilt = MosaicAnnotation(nextAnnotationId(), draft.color,
+            draft.stroke, draft.rect, draft.level);
       }
       if (valid && rebuilt != null) {
         _pushUndo();
@@ -299,7 +382,7 @@ class InlineEditorState extends State<InlineEditor> {
   // ---- Export actions ----
 
   Future<ui.Image> _finalImage() =>
-      ShotActions.composite(widget.base, _annos);
+      ShotActions.composite(widget.base, _annos, mosaics: _mosaics);
 
   Future<void> _run(Future<void> Function(ui.Image image) action) async {
     if (_busy) return;
@@ -363,7 +446,7 @@ class InlineEditorState extends State<InlineEditor> {
     final c = OverlayColors.of(context);
     return Stack(
       children: [
-        Positioned.fromRect(rect: widget.area, child: _buildCanvas()),
+        Positioned.fromRect(rect: widget.area, child: _buildCanvas(c)),
         _buildBadge(c),
         if (_textAnchor != null) _buildTextInput(c),
         _buildToolbar(c),
@@ -378,7 +461,7 @@ class InlineEditorState extends State<InlineEditor> {
     );
   }
 
-  Widget _buildCanvas() {
+  Widget _buildCanvas(OverlayColors c) {
     return Stack(
       children: [
         Positioned.fill(
@@ -395,6 +478,8 @@ class InlineEditorState extends State<InlineEditor> {
               draft: _draft,
               selectedId: _selectedId,
               scale: _scale,
+              mosaics: _mosaics,
+              accent: c.accent,
             ),
           ),
         ),
@@ -533,7 +618,8 @@ class InlineEditorState extends State<InlineEditor> {
   }
 
   Widget _buildToolbar(OverlayColors c) {
-    const toolbarWidth = 690.0;
+    // Seven tool buttons need a little more room than the original 690px.
+    const toolbarWidth = 730.0;
     const toolbarHeight = 92.0;
     final maxLeft =
         (widget.view.width - toolbarWidth).clamp(8.0, widget.view.width);
@@ -580,6 +666,7 @@ class InlineEditorState extends State<InlineEditor> {
                     _toolButton(Tool.arrow, Icons.arrow_forward, '箭头', c),
                     _toolButton(Tool.pen, Icons.draw, '画笔', c),
                     _toolButton(Tool.text, Icons.text_fields, '文字', c),
+                    _toolButton(Tool.mosaic, Icons.grid_on, '马赛克', c),
                     const SizedBox(width: 8),
                     VerticalDivider(color: c.borderSubtle, width: 1),
                     const SizedBox(width: 8),
@@ -603,19 +690,7 @@ class InlineEditorState extends State<InlineEditor> {
                           ),
                         )),
                     const SizedBox(width: 4),
-                    SizedBox(
-                      width: 86,
-                      child: Slider(
-                        value: _stroke,
-                        min: 1,
-                        max: 14,
-                        divisions: 13,
-                        label: '${_stroke.round()}',
-                        activeColor: c.accent,
-                        inactiveColor: c.borderSubtle,
-                        onChanged: (v) => setState(() => _stroke = v),
-                      ),
-                    ),
+                    _sizeControl(c),
                     _iconButton(Icons.undo, '撤销 (Ctrl+Z)', undo, c),
                     _iconButton(Icons.redo, '重做 (Ctrl+Y)', redo, c),
                     _iconButton(Icons.delete_outline, '删除选中 (Del)',
@@ -630,7 +705,10 @@ class InlineEditorState extends State<InlineEditor> {
                 child: Row(
                   children: [
                     Text(
-                      '就地标注 · Esc 完成并返回选区 · Del 删除选中',
+                      _tool == Tool.mosaic
+                          ? '马赛克 · 块 ${mosaicBlocks[_mosaicLevel]}px · '
+                              '拖动打码 · M 切换 · Esc 完成并返回选区'
+                          : '就地标注 · Esc 完成并返回选区 · Del 删除选中',
                       style: TextStyle(color: c.textFaint, fontSize: 10.5),
                     ),
                     const Spacer(),
@@ -647,6 +725,36 @@ class InlineEditorState extends State<InlineEditor> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  /// The single slider controls brush thickness for ink tools and cell size
+  /// for the mosaic tool. Three discrete levels keep every previously drawn
+  /// mosaic valid: each annotation remembers its own level and all three
+  /// downsampled bitmaps stay cached for the lifetime of the editor.
+  Widget _sizeControl(OverlayColors c) {
+    final mosaic = _tool == Tool.mosaic;
+    final lastLevel = mosaicBlocks.length - 1;
+    return SizedBox(
+      width: 86,
+      child: Slider(
+        value: mosaic ? _mosaicLevel.toDouble() : _stroke,
+        min: mosaic ? 0 : 1,
+        max: mosaic ? lastLevel.toDouble() : 14,
+        divisions: mosaic ? lastLevel : 13,
+        label: mosaic
+            ? '${mosaicBlocks[_mosaicLevel]} px'
+            : '${_stroke.round()}',
+        activeColor: c.accent,
+        inactiveColor: c.borderSubtle,
+        onChanged: (v) => setState(() {
+          if (mosaic) {
+            _mosaicLevel = v.round().clamp(0, lastLevel);
+          } else {
+            _stroke = v;
+          }
+        }),
       ),
     );
   }

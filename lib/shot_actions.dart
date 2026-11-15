@@ -76,15 +76,18 @@ class ShotActions {
     return recorder.endRecording().toImage(w, h);
   }
 
-  /// Burns annotations into a copy of the cropped image.
-  static Future<ui.Image> composite(
-      ui.Image base, List<Annotation> annotations) async {
+  /// Burns annotations into a copy of the cropped image. [mosaics] supplies
+  /// the downsampled bitmaps that mosaic annotations paint from; it is owned
+  /// (and disposed) by the inline editor, which stays alive until after the
+  /// composited image has been produced.
+  static Future<ui.Image> composite(ui.Image base, List<Annotation> annotations,
+      {MosaicSource? mosaics}) async {
     if (annotations.isEmpty) return base;
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     canvas.drawImage(base, Offset.zero, Paint());
     for (final a in annotations) {
-      a.draw(canvas);
+      a.draw(canvas, mosaics: mosaics);
     }
     return recorder.endRecording().toImage(base.width, base.height);
   }

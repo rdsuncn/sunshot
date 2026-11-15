@@ -16,3 +16,9 @@ BUG:
 
 BUG: 
 编辑器的文本输入框无法触发backspace键
+
+BUG: 
+不能用CTRL+PRINTSCREEN作为快捷键
+
+FEATURE：
+编辑器增加马赛克功能

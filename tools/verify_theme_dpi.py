@@ -297,7 +297,7 @@ def overlay_panel_brightness(hwnd, x_logical=12.0, width_logical=420.0):
     """Average luminance of a strip of the top-left floating toolbar.
 
     For a full-screen selection both the selection toolbar (474x58 logical)
-    and the inline annotation editor toolbar (690x92 logical) are pinned at
+    and the inline annotation editor toolbar (730x92 logical) are pinned at
     logical (8, 8). A strip starting at x=500 logical is covered ONLY by the
     editor toolbar, which lets a test prove it really is looking at the
     annotation panel. Light chrome ~250, dark chrome ~40.
@@ -535,7 +535,7 @@ def main():
               "theme switch is a real editor-panel repaint "
               "(delta %.1f)" % (light_editor - dark_editor))
         # x=500 logical is beyond the 474px selection toolbar but INSIDE the
-        # 690px annotation toolbar. A dark reading here proves the editor
+        # 730px annotation toolbar. A dark reading here proves the editor
         # chrome itself changed, not just a shared left-hand area.
         editor_strip = overlay_panel_brightness(main1, 500.0, 150.0)
         check(editor_strip < 110,

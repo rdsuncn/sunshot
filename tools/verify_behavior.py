@@ -93,7 +93,7 @@ LEFTDOWN, LEFTUP = 0x0002, 0x0004
 WM_COMMAND = 0x0111
 CMD_FULL, CMD_SHOW, CMD_QUIT = 102, 103, 105
 KEYUP, VK_ESCAPE, VK_CONTROL, VK_MENU, VK_F9 = 0x0002, 0x1B, 0x11, 0x12, 0x78
-VK_A, VK_RETURN, VK_BACK = 0x41, 0x0D, 0x08
+VK_A, VK_RETURN, VK_BACK, VK_M = 0x41, 0x0D, 0x08, 0x4D
 
 
 def check(ok, message):
@@ -438,6 +438,13 @@ def verify_exe():
         time.sleep(0.4)
         check(visible(main) and count_main_windows(proc.pid) == 1,
               "Backspace in annotation mode keeps the overlay healthy")
+        # 'M' switches to the mosaic tool. Entering the editor pre-builds
+        # three block-averaged bitmaps of the whole 3840x2160 crop, so this
+        # also exercises that preparation on a real full-screen capture.
+        press_combo([VK_M], main)
+        time.sleep(1.5)
+        check(visible(main) and count_main_windows(proc.pid) == 1,
+              "M selects the mosaic tool without killing the overlay")
         press_combo([VK_ESCAPE], main)
         # Esc burns the annotations into the crop (another full-size GPU
         # composite) before returning to the toolbar; wait for it to settle.

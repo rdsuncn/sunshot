@@ -22,7 +22,7 @@ Future<ui.Image> _solidImage(int w, int h) async {
 }
 
 /// flutter_test renders with the Ahem test font, which is much wider than
-/// Segoe UI and makes the fixed 690px annotation toolbar emit a harmless
+/// Segoe UI and makes the fixed 730px annotation toolbar emit a harmless
 /// RenderFlex overflow warning. Drain those (and only those) so the keyboard
 /// assertions stay meaningful.
 void _settle(WidgetTester tester) {

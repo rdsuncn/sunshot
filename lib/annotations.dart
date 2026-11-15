@@ -1,8 +1,30 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-enum Tool { move, rect, line, arrow, pen, text }
+import 'mosaic.dart';
+
+enum Tool { move, rect, line, arrow, pen, text, mosaic }
+
+/// The three downsampled copies of the frozen crop, one per [mosaicBlocks]
+/// level. A [MosaicAnnotation] only stores its rectangle and level index, so
+/// every mosaic - including the in-progress draft - is painted with a single
+/// `drawImageRect` and stays crisp at any selection size.
+class MosaicSource {
+  final List<ui.Image?> levels;
+
+  const MosaicSource(this.levels);
+
+  ui.Image? imageAt(int level) =>
+      (level >= 0 && level < levels.length) ? levels[level] : null;
+
+  void dispose() {
+    for (final image in levels) {
+      image?.dispose();
+    }
+  }
+}
 
 int _annotationId = 1;
 int nextAnnotationId() => _annotationId++;
@@ -23,7 +45,10 @@ abstract class Annotation {
     ..strokeJoin = StrokeJoin.round
     ..isAntiAlias = true;
 
-  void draw(Canvas canvas);
+  /// [mosaics] is only used by [MosaicAnnotation]; keeping the shared
+  /// signature lets `ShotActions.composite` and `AnnotationPainter` stay
+  /// agnostic about which annotations need pixel data.
+  void draw(Canvas canvas, {MosaicSource? mosaics});
 
   Rect bounds();
 
@@ -38,7 +63,8 @@ class RectAnnotation extends Annotation {
   const RectAnnotation(super.id, super.color, super.stroke, this.rect);
 
   @override
-  void draw(Canvas canvas) => canvas.drawRect(rect, brush);
+  void draw(Canvas canvas, {MosaicSource? mosaics}) =>
+      canvas.drawRect(rect, brush);
 
   @override
   Rect bounds() => rect.inflate(stroke / 2);
@@ -57,7 +83,7 @@ class LineAnnotation extends Annotation {
       super.id, super.color, super.stroke, this.from, this.to, this.arrow);
 
   @override
-  void draw(Canvas canvas) {
+  void draw(Canvas canvas, {MosaicSource? mosaics}) {
     canvas.drawLine(from, to, brush);
     if (!arrow) return;
     final angle = math.atan2(to.dy - from.dy, to.dx - from.dx);
@@ -89,7 +115,7 @@ class PenAnnotation extends Annotation {
   const PenAnnotation(super.id, super.color, super.stroke, this.points);
 
   @override
-  void draw(Canvas canvas) {
+  void draw(Canvas canvas, {MosaicSource? mosaics}) {
     if (points.isEmpty) return;
     final path = Path()..moveTo(points.first.dx, points.first.dy);
     for (var i = 1; i < points.length; i++) {
@@ -146,7 +172,8 @@ class TextAnnotation extends Annotation {
       )..layout();
 
   @override
-  void draw(Canvas canvas) => painter().paint(canvas, position);
+  void draw(Canvas canvas, {MosaicSource? mosaics}) =>
+      painter().paint(canvas, position);
 
   @override
   Rect bounds() {
@@ -159,6 +186,69 @@ class TextAnnotation extends Annotation {
       TextAnnotation(id, color, stroke, position + delta, text, fontSize);
 }
 
+/// A rectangle of the underlying screenshot replaced by flat block-average
+/// colours. The rectangle is snapped to the chosen level's cell grid so that
+/// the downsampled source and the destination align exactly.
+class MosaicAnnotation extends Annotation {
+  final Rect rect;
+  final int level;
+
+  const MosaicAnnotation(
+      super.id, super.color, super.stroke, this.rect, this.level);
+
+  int get block => mosaicBlocks[level];
+
+  @override
+  void draw(Canvas canvas, {MosaicSource? mosaics}) {
+    final image = mosaics?.imageAt(level);
+    if (image == null || image.width == 0 || image.height == 0) {
+      // Source images are built asynchronously. Never leave the sensitive
+      // pixels unmasked in the meantime - fail closed with an opaque block.
+      canvas.drawRect(
+        rect,
+        Paint()
+          ..color = const Color(0xFF64748B)
+          ..isAntiAlias = false,
+      );
+      return;
+    }
+    final b = block.toDouble();
+    final src = Rect.fromLTRB(
+      (rect.left / b).clamp(0.0, image.width.toDouble()),
+      (rect.top / b).clamp(0.0, image.height.toDouble()),
+      (rect.right / b).clamp(0.0, image.width.toDouble()),
+      (rect.bottom / b).clamp(0.0, image.height.toDouble()),
+    );
+    if (src.width <= 0 || src.height <= 0) return;
+    canvas.drawImageRect(
+      image,
+      src,
+      rect,
+      Paint()
+        ..filterQuality = FilterQuality.none
+        ..isAntiAlias = false,
+    );
+  }
+
+  @override
+  Rect bounds() => rect;
+
+  @override
+  Annotation shifted(Offset delta) {
+    final moved = rect.shift(delta);
+    final snapped = snapRectToGrid(
+        moved.left, moved.top, moved.right, moved.bottom, block);
+    return MosaicAnnotation(
+      id,
+      color,
+      stroke,
+      Rect.fromLTRB(
+          snapped.left, snapped.top, snapped.right, snapped.bottom),
+      level,
+    );
+  }
+}
+
 class AnnotationPainter extends CustomPainter {
   final List<Annotation> annotations;
   final Annotation? draft;
@@ -168,11 +258,17 @@ class AnnotationPainter extends CustomPainter {
   /// coordinates, so the canvas is scaled before they are drawn.
   final double scale;
 
+  /// Pre-computed downsampled copies of the crop, needed by mosaics.
+  final MosaicSource? mosaics;
+  final Color accent;
+
   const AnnotationPainter({
     required this.annotations,
     this.draft,
     this.selectedId,
     this.scale = 1.0,
+    this.mosaics,
+    this.accent = const Color(0xFF2563EB),
   });
 
   @override
@@ -180,15 +276,25 @@ class AnnotationPainter extends CustomPainter {
     canvas.save();
     if (scale != 1.0) canvas.scale(scale);
     for (final a in annotations) {
-      a.draw(canvas);
+      a.draw(canvas, mosaics: mosaics);
     }
-    draft?.draw(canvas);
+    draft?.draw(canvas, mosaics: mosaics);
     final selected = annotations.where((a) => a.id == selectedId);
     for (final a in selected) {
       canvas.drawRect(
         a.bounds().inflate(4),
         Paint()
-          ..color = const Color(0x992563EB)
+          ..color = accent.withValues(alpha: 0.60)
+          ..strokeWidth = 1.5
+          ..style = PaintingStyle.stroke,
+      );
+    }
+    final d = draft;
+    if (d is MosaicAnnotation) {
+      canvas.drawRect(
+        d.rect,
+        Paint()
+          ..color = accent
           ..strokeWidth = 1.5
           ..style = PaintingStyle.stroke,
       );
