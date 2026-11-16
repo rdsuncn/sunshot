@@ -294,13 +294,10 @@ def move_cursor_away():
 
 
 def overlay_panel_brightness(hwnd, x_logical=12.0, width_logical=420.0):
-    """Average luminance of a strip of the top-left floating toolbar.
+    """Average luminance of a horizontal strip near the top of the overlay.
 
-    For a full-screen selection both the selection toolbar (474x58 logical)
-    and the inline annotation editor toolbar (730x92 logical) are pinned at
-    logical (8, 8). A strip starting at x=500 logical is covered ONLY by the
-    editor toolbar, which lets a test prove it really is looking at the
-    annotation panel. Light chrome ~250, dark chrome ~40.
+    Callers pick `x_logical` to target a specific floating panel. Light
+    chrome ~250, dark chrome ~40.
     """
     rect = RECT()
     if not u.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
@@ -315,6 +312,34 @@ def overlay_panel_brightness(hwnd, x_logical=12.0, width_logical=420.0):
     if w <= 0 or h <= 0:
         return -1.0
     return mean_brightness(capture_region(x, y, w, h), w, h)
+
+
+def selection_panel_brightness(hwnd, inset_logical=300.0,
+                               width_logical=150.0):
+    """Sample the right-aligned 474x58 selection toolbar."""
+    rect = RECT()
+    if not u.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
+        return -1.0
+    dpr = screen_dpr()
+    view_width = (rect.right - rect.left) / dpr
+    x_logical = max(8.0, view_width - inset_logical)
+    return overlay_panel_brightness(hwnd, x_logical, width_logical)
+
+
+def editor_panel_brightness(hwnd, inset_logical=600.0, width_logical=150.0):
+    """Sample the right-aligned 730x92 inline annotation toolbar.
+
+    Both floating toolbars now sit on the RIGHT edge of a full-screen
+    selection. Sampling from the right avoids measuring the left-hand mode
+    switch / hint bar or the bare desktop underneath.
+    """
+    rect = RECT()
+    if not u.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rect)):
+        return -1.0
+    dpr = screen_dpr()
+    view_width = (rect.right - rect.left) / dpr
+    x_logical = max(8.0, view_width - inset_logical)
+    return overlay_panel_brightness(hwnd, x_logical, width_logical)
 
 
 def screen_nonblack_ratio():
@@ -509,14 +534,14 @@ def main():
               flush=True)
         move_cursor_away()  # keep the pixel loupe out of the probe rectangle
         time.sleep(1.5)  # let the automatic copy's busy flag clear
-        light_selection = overlay_panel_brightness(main1)
+        light_selection = selection_panel_brightness(main1)
         check(light_selection > 170,
               "selection toolbar renders LIGHT chrome under Windows light "
               "(luminance %.1f)" % light_selection)
 
         focus_and_press(main1, VK_A)  # same callback as the toolbar button
         time.sleep(4.0)  # full-screen crop + GPU texture upload
-        light_editor = overlay_panel_brightness(main1)
+        light_editor = editor_panel_brightness(main1)
         check(light_editor > 170,
               "inline annotation editor renders LIGHT chrome "
               "(luminance %.1f)" % light_editor)
@@ -527,17 +552,17 @@ def main():
         check(nudge_app("theme"),
               "WM_SETTINGCHANGE delivered while the overlay is frozen")
         time.sleep(2.8)
-        dark_editor = overlay_panel_brightness(main1)
+        dark_editor = editor_panel_brightness(main1)
         check(dark_editor < 110,
               "annotation editor repaints DARK chrome live "
               "(luminance %.1f)" % dark_editor)
         check(light_editor - dark_editor > 80,
               "theme switch is a real editor-panel repaint "
               "(delta %.1f)" % (light_editor - dark_editor))
-        # x=500 logical is beyond the 474px selection toolbar but INSIDE the
-        # 730px annotation toolbar. A dark reading here proves the editor
-        # chrome itself changed, not just a shared left-hand area.
-        editor_strip = overlay_panel_brightness(main1, 500.0, 150.0)
+        # Sample a second strip inside the 730px right-aligned annotation
+        # toolbar: a dark reading proves the editor chrome itself changed,
+        # not just a neighbouring panel.
+        editor_strip = editor_panel_brightness(main1, 400.0, 150.0)
         check(editor_strip < 110,
               "the annotation editor's wide toolbar (not the selection "
               "toolbar) repaints DARK (luminance %.1f)" % editor_strip)
@@ -546,7 +571,7 @@ def main():
         # Burning a 3840x2160 annotation layer into the crop is asynchronous;
         # a second Esc sent while `_busy` is still true would be swallowed.
         time.sleep(3.5)
-        dark_selection = overlay_panel_brightness(main1)
+        dark_selection = selection_panel_brightness(main1)
         check(dark_selection < 110,
               "selection toolbar also repaints DARK chrome "
               "(luminance %.1f)" % dark_selection)

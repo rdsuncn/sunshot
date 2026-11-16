@@ -11,6 +11,36 @@ import 'models.dart';
 import 'shot_actions.dart';
 import 'ui_policy.dart';
 
+/// Fixed chrome size of the post-capture selection toolbar. Exposed so the
+/// layout regression test does not duplicate the magic numbers.
+const Size selectionToolbarSize = Size(474, 58);
+
+/// Where the selection toolbar lands: directly below the captured area with
+/// its RIGHT edge aligned to the area's right edge. When the area reaches the
+/// bottom of the screen the bar flips above it, still right-aligned, and is
+/// always clamped inside the virtual desktop.
+Offset selectionToolbarOrigin(Rect area, Size view) {
+  const margin = 8.0;
+  const gap = 12.0;
+
+  final maxLeft = view.width - selectionToolbarSize.width > margin
+      ? view.width - selectionToolbarSize.width
+      : margin;
+  final left = (area.right - selectionToolbarSize.width)
+      .clamp(margin, maxLeft)
+      .toDouble();
+
+  final maxTop = view.height - selectionToolbarSize.height > margin
+      ? view.height - selectionToolbarSize.height
+      : margin;
+  var top = area.bottom + gap;
+  if (top + selectionToolbarSize.height > view.height) {
+    top = area.top - selectionToolbarSize.height - gap;
+  }
+  top = top.clamp(margin, maxTop).toDouble();
+  return Offset(left, top);
+}
+
 class SelectionScreen extends StatefulWidget {
   final ui.Image frozen;
   final ScreenInfo screen;
@@ -63,8 +93,10 @@ class SelectionScreen extends StatefulWidget {
 }
 
 class _SelectionScreenState extends State<SelectionScreen> {
-  static const double _toolbarWidth = 474.0;
-  static const double _toolbarHeight = 58.0;
+  /// Upper bound of the mode-switch/hint bar width in Segoe UI. Only used to
+  /// decide whether a top-right toolbar can overlap the top-left mode switch
+  /// on a very narrow virtual desktop.
+  static const double _modeSwitchWidth = 760.0;
 
   /// Every floating panel resolves its colours from the effective theme, so a
   /// Windows theme switch (or a manual override) repaints the overlay live.
@@ -331,19 +363,6 @@ class _SelectionScreenState extends State<SelectionScreen> {
         keyboard.isShiftPressed;
   }
 
-  /// Where the action toolbar lands. Extracted so the mode switch can step
-  /// out of its way when a full-screen selection pushes it to the top-left.
-  double _toolbarTop(Rect sel) {
-    final maxTop = _view.height - _toolbarHeight > 8.0
-        ? _view.height - _toolbarHeight
-        : 8.0;
-    var top = sel.bottom + 12;
-    if (top + _toolbarHeight > _view.height) {
-      top = (sel.top - _toolbarHeight - 12).clamp(8.0, maxTop).toDouble();
-    }
-    return top.clamp(8.0, maxTop).toDouble();
-  }
-
   @override
   Widget build(BuildContext context) {
     return Focus(
@@ -452,10 +471,19 @@ class _SelectionScreenState extends State<SelectionScreen> {
             final selectionSize = _selection == null
                 ? null
                 : Size(_selection!.width * _sx, _selection!.height * _sy);
-            final toolbarTop = selectionLogical == null
-                ? 0.0
-                : _toolbarTop(selectionLogical);
-            final switchTop = (_confirmed && toolbarTop < 74.0) ? 78.0 : 16.0;
+            final toolbarOrigin = selectionLogical == null
+                ? null
+                : selectionToolbarOrigin(selectionLogical, _view);
+            // The mode switch/hint bar hugs the top-left. A right-aligned
+            // toolbar no longer collides with it on a normal desktop, so only
+            // step the hint bar down on narrow screens where the two would
+            // actually overlap.
+            final switchTop = (_confirmed &&
+                        toolbarOrigin != null &&
+                        toolbarOrigin.dy < 74.0 &&
+                        toolbarOrigin.dx < 16.0 + _modeSwitchWidth)
+                    ? 78.0
+                    : 16.0;
             // RenderStack sizes itself from its NON-positioned children. With
             // none, it uses constraints.biggest (the whole virtual screen);
             // a single stray SizedBox.shrink() collapses it to 0x0, which
@@ -569,7 +597,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
                     ),
                   )
                 else if (_confirmed && selectionLogical != null)
-                  _buildToolbar(selectionLogical, _chrome),
+                  _buildToolbar(toolbarOrigin!, _chrome),
                 if (_busy && !_editing)
                   Positioned.fill(
                     child: ColoredBox(
@@ -638,21 +666,15 @@ class _SelectionScreenState extends State<SelectionScreen> {
     );
   }
 
-  Widget _buildToolbar(Rect sel, OverlayColors c) {
-    final maxLeft = _view.width - _toolbarWidth > 8.0
-        ? _view.width - _toolbarWidth
-        : 8.0;
-    final left = sel.left.clamp(8.0, maxLeft).toDouble();
-    final top = _toolbarTop(sel);
-
+  Widget _buildToolbar(Offset origin, OverlayColors c) {
     return Positioned(
-      left: left,
-      top: top,
+      left: origin.dx,
+      top: origin.dy,
       child: Material(
         color: Colors.transparent,
         child: Container(
-          width: _toolbarWidth,
-          height: _toolbarHeight,
+          width: selectionToolbarSize.width,
+          height: selectionToolbarSize.height,
           decoration: BoxDecoration(
             color: c.surface,
             borderRadius: BorderRadius.circular(12),

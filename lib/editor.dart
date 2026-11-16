@@ -20,6 +20,36 @@ const List<Color> _palette = [
   Color(0xFF111827),
 ];
 
+/// Fixed chrome size of the inline annotation toolbar. Exposed so the layout
+/// regression test does not have to duplicate the magic numbers.
+const Size annotationToolbarSize = Size(730, 92);
+
+/// Where the inline annotation toolbar lands: directly below the captured
+/// area with its RIGHT edge aligned to the area's right edge. If the area
+/// reaches the bottom of the screen, fall back above it (same rule as the
+/// selection toolbar), then clamp inside the virtual desktop.
+Offset annotationToolbarOrigin(Rect area, Size view) {
+  const margin = 8.0;
+  const gap = 12.0;
+
+  final maxLeft = view.width - annotationToolbarSize.width > margin
+      ? view.width - annotationToolbarSize.width
+      : margin;
+  final left = (area.right - annotationToolbarSize.width)
+      .clamp(margin, maxLeft)
+      .toDouble();
+
+  final maxTop = view.height - annotationToolbarSize.height > margin
+      ? view.height - annotationToolbarSize.height
+      : margin;
+  var top = area.bottom + gap;
+  if (top + annotationToolbarSize.height > view.height) {
+    top = area.top - annotationToolbarSize.height - gap;
+  }
+  top = top.clamp(margin, maxTop).toDouble();
+  return Offset(left, top);
+}
+
 /// Annotation editor drawn **inside the frozen capture overlay**, exactly on
 /// top of the rectangle the user selected.
 ///
@@ -619,28 +649,17 @@ class InlineEditorState extends State<InlineEditor> {
 
   Widget _buildToolbar(OverlayColors c) {
     // Seven tool buttons need a little more room than the original 690px.
-    const toolbarWidth = 730.0;
-    const toolbarHeight = 92.0;
-    final maxLeft =
-        (widget.view.width - toolbarWidth).clamp(8.0, widget.view.width);
-    final maxTop =
-        (widget.view.height - toolbarHeight).clamp(8.0, widget.view.height);
-    var left = widget.area.left;
-    var top = widget.area.bottom + 12;
-    if (top + toolbarHeight > widget.view.height) {
-      top = (widget.area.top - toolbarHeight - 12).clamp(8.0, maxTop);
-    }
-    left = left.clamp(8.0, maxLeft);
-    top = top.clamp(8.0, maxTop);
+    // The bar sits below the selection, flush with its RIGHT edge.
+    final origin = annotationToolbarOrigin(widget.area, widget.view);
 
     return Positioned(
-      left: left,
-      top: top,
+      left: origin.dx,
+      top: origin.dy,
       child: Material(
         color: Colors.transparent,
         child: Container(
-          width: toolbarWidth,
-          height: toolbarHeight,
+          width: annotationToolbarSize.width,
+          height: annotationToolbarSize.height,
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
           decoration: BoxDecoration(
             color: c.surface,
