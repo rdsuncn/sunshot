@@ -11,6 +11,7 @@ mod hotkeys;
 mod pinwin;
 mod system;
 mod tray;
+mod tray_icon;
 mod util;
 mod windowctl;
 

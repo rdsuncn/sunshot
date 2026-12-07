@@ -27,6 +27,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW,
 };
 
+use crate::tray_icon::{TRAY_ICON_BGRA, TRAY_ICON_SIZE};
 use crate::util::wide;
 use crate::{hotkeys, pinwin, push_event, system, windowctl};
 
@@ -101,9 +102,10 @@ pub fn start() -> i32 {
     1
 }
 
-/// Draws a small tray icon procedurally so the app needs no .ico at runtime.
+/// Uses the exact pixels that generate `windows/runner/resources/app_icon.ico`.
+/// See `tools/make_app_icon.py`; do not change one side without the other.
 unsafe fn make_icon() -> isize {
-    let n = 32i32;
+    let n = TRAY_ICON_SIZE as i32;
     let screen_dc = GetDC(0);
     let mem_dc = CreateCompatibleDC(screen_dc);
     let mut bmi: BITMAPINFO = std::mem::zeroed();
@@ -125,36 +127,11 @@ unsafe fn make_icon() -> isize {
     if color == 0 || bits.is_null() {
         return 0;
     }
-    let pixels = bits as *mut u8;
-    for y in 0..n {
-        for x in 0..n {
-            let o = ((y * n + x) * 4) as isize;
-            // Rounded blue tile + white selection brackets.
-            let inside = x >= 2 && x < 30 && y >= 2 && y < 30;
-            let corner = (x - 2).abs().min((29 - x).abs()) + (y - 2).abs().min((29 - y).abs());
-            let rounded = inside && (corner >= 5 || {
-                let cx = if x < 16 { 7 } else { 24 };
-                let cy = if y < 16 { 7 } else { 24 };
-                ((x - cx).pow(2) + (y - cy).pow(2)) <= 36
-            });
-            let (r, g, b, a) = if rounded {
-                // White frame corners: horizontal / vertical strokes.
-                let bracket = ((x >= 9 && x <= 23) && (y == 10 || y == 21))
-                    || ((y >= 10 && y <= 21) && (x == 9 || x == 23));
-                if bracket {
-                    (255u8, 255u8, 255u8, 255u8)
-                } else {
-                    (37u8, 99u8, 235u8, 255u8)
-                }
-            } else {
-                (0u8, 0u8, 0u8, 0u8)
-            };
-            *pixels.offset(o) = b;
-            *pixels.offset(o + 1) = g;
-            *pixels.offset(o + 2) = r;
-            *pixels.offset(o + 3) = a;
-        }
-    }
+    std::ptr::copy_nonoverlapping(
+        TRAY_ICON_BGRA.as_ptr(),
+        bits as *mut u8,
+        TRAY_ICON_BGRA.len(),
+    );
     let mask = CreateBitmap(n, n, 1, 1, std::ptr::null());
     let info = windows_sys::Win32::UI::WindowsAndMessaging::ICONINFO {
         fIcon: 1,

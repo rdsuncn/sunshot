@@ -16,6 +16,12 @@ add_executable(${BINARY_NAME} WIN32
   "runner.exe.manifest"
 )
 
+# The .rc file includes app_icon.ico, but MSVC's resource compiler does not
+# always record that dependency in Ninja. Without this, changing only the icon
+# leaves the previous icon embedded in sunshot.exe.
+set_property(SOURCE "Runner.rc" PROPERTY OBJECT_DEPENDS
+  "${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.ico")
+
 # Apply the standard set of build settings. This can be removed for applications
 # that need different build settings.
 apply_standard_settings(${BINARY_NAME})

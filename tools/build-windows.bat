@@ -24,7 +24,16 @@ set "DART=%FLUTTER_ROOT%\bin\cache\dart-sdk\bin\dart.exe"
 set "TOOLS=%FLUTTER_ROOT%\bin\cache\flutter_tools.snapshot"
 set "FLUTTER_ALREADY_LOCKED=true"
 set "FLUTTER_SUPPRESS_ANALYTICS=true"
-if not exist "%DART%" goto :no_dart
+
+REM Puro-managed SDKs expose dart.exe but keep flutter_tools.snapshot outside
+REM bin\cache. Fall back to `puro flutter` when the plain snapshot is absent.
+set "USE_PURO="
+if exist "%TOOLS%" goto :flutter_ready
+set "PURO=%USERPROFILE%\.puro\bin\puro.exe"
+if not exist "%PURO%" goto :no_flutter_tools
+set "USE_PURO=1"
+
+:flutter_ready
 
 REM ---- locate a Visual Studio instance that really has the C++ toolset ----
 set "PF86=%ProgramFiles(x86)%"
@@ -61,11 +70,21 @@ set "BUILD=%ROOT%\build\windows\manual"
 pushd "%ROOT%"
 
 echo [1/6] Resolving Dart dependencies...
-"%DART%" "%TOOLS%" --no-version-check --suppress-analytics pub get
+if defined USE_PURO (
+  "%PURO%" --no-update-check --dir "%ROOT%" flutter pub get
+) else (
+  "%DART%" "%TOOLS%" --no-version-check --suppress-analytics pub get
+)
 if errorlevel 1 goto :failed
 
 echo [2/6] Assembling Flutter AOT bundle and engine artifacts...
-"%DART%" "%TOOLS%" --no-version-check --suppress-analytics assemble --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" "-dTreeShakeIcons=true" "-dDartObfuscation=false" release_bundle_windows-x64_assets
+REM Puro's Flutter 3.29 cache cannot tree-shake icons reliably; keep all icons
+REM there. Plain SDKs still use the smaller tree-shaken bundle.
+if defined USE_PURO (
+  "%PURO%" --no-update-check --dir "%ROOT%" flutter assemble --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" "-dTreeShakeIcons=false" "-dDartObfuscation=false" release_bundle_windows-x64_assets
+) else (
+  "%DART%" "%TOOLS%" --no-version-check --suppress-analytics assemble --output=build -dTargetPlatform=windows-x64 -dTrackWidgetCreation=true -dBuildMode=release "-dTargetFile=lib/main.dart" "-dTreeShakeIcons=true" "-dDartObfuscation=false" release_bundle_windows-x64_assets
+)
 if errorlevel 1 goto :failed
 
 echo [3/6] Configuring CMake (Ninja)...
@@ -98,6 +117,9 @@ echo [ERROR] FLUTTER_ROOT is not set. Example: set FLUTTER_ROOT=D:\flutter
 exit /b 1
 :no_dart
 echo [ERROR] Dart SDK not found under FLUTTER_ROOT.
+exit /b 1
+:no_flutter_tools
+echo [ERROR] flutter_tools.snapshot not found and Puro CLI is unavailable.
 exit /b 1
 :no_vswhere
 echo [ERROR] vswhere.exe not found. Install Visual Studio with "Desktop development with C++".

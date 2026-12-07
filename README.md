@@ -181,6 +181,8 @@ tools\build-windows.bat
 
 > 运行目录里必须同时存在 `sunshot.exe`、`sunshot_native.dll`、`flutter_windows.dll`、`icudtl.dat` 和 `data\`（`data\app.so`、`data\flutter_assets\`）。整目录拷贝即可绿色分发。
 
+> 图标一致性：`tools/make_app_icon.py` 是唯一图标源，同时生成 `windows\runner\resources\app_icon.ico`（exe / 任务栏 / 窗口图标）和 `native\src\tray_icon.rs`（托盘图标像素）。不要手改这两个生成文件；改图标后重跑脚本并重建 exe。可用 `python tools\verify_app_icon.py` 校验 ICO 的 32×32 帧、Rust 托盘像素与 exe 内嵌图标完全一致。
+
 ### 单独编译 Rust
 
 ```bat
@@ -244,6 +246,7 @@ python tools\verify_theme_dpi.py
 - `verify_behavior.py`：启动真实 `sunshot.exe` 做端到端验证——新 C ABI 导出、启动隐藏在托盘、托盘恢复主界面、**自定义热键 `Ctrl+Alt+F9` 真的能触发截图**、**用 GDI 回读真实屏幕像素，断言截图浮层确实画出了冻结画面（非黑比例 > 25%），且放大镜 hover 后依然不黑**、`A` 进入就地标注后窗口数仍为 1，标注模式 `Backspace` 与**马赛克快捷键 `M`**（同时验证全屏 3840×2160 裁切图的三档降采样位图预生成）都不让浮层崩溃，第一次 `Esc` 不关闭浮层、第二次才关闭、复制后浮层关闭并回到托盘、剪贴板仍是 3840×2160 + 192 DPI，最后验证**二次启动立即退出且不产生第二个托盘图标**。脚本为子进程使用临时 `APPDATA`，不会改动用户设置；但**会覆盖剪贴板**，且要求运行前没有其它 `sunshot.exe` 实例。
 
 - `verify_theme_dpi.py`：启动真实 `sunshot.exe`，直接读回**屏幕像素**验证：跟随 Windows 深色→浅色切换时同一进程界面亮度从 ~35 变成 ~247 且原生标题栏同步切换（无需重启）、手动锁定浅色能压过系统深色、**截图浮层工具条与就地标注编辑器面板也跟随主题**（浅色 ~246 → 深色 ~49；其中 x=500 逻辑像素的采样条只被 730px 宽的标注工具栏覆盖，可区分于 474px 宽的选区工具栏）、自动复制开关打开时**不按任何键**剪贴板就被写入且浮层保持打开、开关关闭时确认选区不写剪贴板、以及 `WM_DISPLAYCHANGE` 通知后冻结浮层依然正常渲染。脚本会**临时修改并在 finally 中恢复** `HKCU\...\Personalize\AppsUseLightTheme`，子进程使用临时 `APPDATA`；要求运行前没有其它 `sunshot.exe`，且会覆盖剪贴板。
+- `verify_app_icon.py`：校验 `app_icon.ico` 的 32×32 帧与托盘像素逐字节一致、`native/src/tray_icon.rs` 是同一份像素、托盘 HICON 已改用生成数据、Runner.rc / win32 窗口仍引用该 ICO；交付 exe 存在时还会用 `ExtractIconExW` 读回内嵌图标，确认 exe 资源里的图标没有停留在旧版。
 
 > ⚠️ 五点自动化环境说明（都不是软件缺陷）：① 验证进程必须调用 `SetProcessDPIAware()`，否则 200% 缩放下的 `SetCursorPos` 坐标会被虚拟化；② Flutter Windows 引擎消费的是 Pointer 输入消息，在当前非交互自动化会话里 `SendInput` / `mouse_event` / 甚至直接 `PostMessageW(WM_LBUTTONDOWN)` 都**不会**产生任何 Flutter 手势回调（`WM_MOUSEMOVE` / hover 和键盘事件则正常）。因此端到端脚本用 `C/A/P/S/R`、`Enter`、`Esc` 这些**与工具栏按钮共用同一 Dart 回调**的单键快捷方式驱动，放大镜几何另由纯 Dart 脚本覆盖；真实物理鼠标点击不受影响。完全没有前台窗口的会话里合成鼠标会被整体过滤，`verify_pin_menu.py` 重试后会退化为向置顶窗口直接投递 `WM_RBUTTONUP`（同一个 Win32 处理函数，菜单项数与 Z 顺序仍完整校验）；③ GDI `BitBlt` + `CAPTUREBLT` **可以**读回 overlay 画面。若屏幕回读全黑，那是真实的渲染缺陷而不是「GPU 画面读不回」——`SelectionScreen` 的 `Stack` 曾因一个非 positioned 子项塌陷成 0×0，导致 `CustomPaint` 拿到空画布、只剩 `Scaffold` 黑底，而 `IsWindowVisible()` 依旧为 true。上面那条屏幕像素断言就是为了拦住这类回归；④ 后台自动化进程**无法直接抢到前台窗口**：若屏幕上有其它应用（如浏览器）遮挡，GDI 回读会采到那个窗口而不是 Sunshot，`keybd_event` 也会送错窗口。因此屏幕采样前把测试窗口临时置顶（`SetWindowPos(HWND_TOPMOST)`，退出时撤销），发送窗口快捷键前用 `AttachThreadInput` + 合成 `ALT` 解锁 `SetForegroundWindow` 并重新激活，否则会出现「Esc / A 全部没反应」的假失败；⑤ 某些自动化 / RDP 会话会进入**完全没有前台窗口**的状态（`GetForegroundWindow() == 0`，`SetForegroundWindow` / `AttachThreadInput` / 合成 ALT 均返回失败）：此时 `keybd_event` 不会生成 `WM_HOTKEY`、GDI 屏幕回读全黑，依赖键盘注入与屏幕像素的 `verify_behavior.py` / `verify_theme_dpi.py` 会失败，但托盘 `WM_COMMAND`、剪贴板、`PrintWindow` 与 `flutter test` 仍可用（实测托盘 `CMD_FULL` 能弹出 3840×2160 浮层、进程存活，且 Sunshot 的全局热键确实已注册）。这类 FAIL 是会话限制，换到有交互前台的桌面重跑即可；`PrintWindow` 对 Flutter 的 GPU 窗口同样读不到像素，浮层渲染请用 GDI 屏幕回读在交互会话里验证。`verify_autostart.py`、`verify_portable_package.py` 与 `verify_prtsc_hotkey.py` 只依赖注册表 / 进程 / 托盘 `WM_COMMAND` / `RegisterHotKey`，**不依赖前台与屏幕像素**，因此在这种会话里依然可以全绿。
 

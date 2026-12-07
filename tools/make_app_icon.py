@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Generate the Windows app icon from the exact pixels used by the tray icon.
+
+The tray icon used to be drawn procedurally in native/src/tray.rs while the
+executable/window icon came from Flutter's default .ico.  This script is the
+single source of truth:
+
+  * native/src/tray_icon.rs  - BGRA pixels copied into the notification icon
+  * windows/runner/resources/app_icon.ico - exe/taskbar/window icon
+
+The 32x32 frame in the .ico is byte-for-byte the same image as the tray icon.
+Larger frames are anti-aliased renderings of the same geometry.
+"""
+
+from __future__ import annotations
+
+import struct
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+ICO_PATH = ROOT / "windows" / "runner" / "resources" / "app_icon.ico"
+RUST_PATH = ROOT / "native" / "src" / "tray_icon.rs"
+
+N = 32
+BLUE = (37, 99, 235)
+WHITE = (255, 255, 255)
+TRANSPARENT = (0, 0, 0, 0)
+CORNERS = ((7, 7), (24, 7), (7, 24), (24, 24))
+ICO_SIZES = (16, 20, 24, 32, 48, 64, 128, 256)
+
+
+def tray_pixel(x: int, y: int) -> tuple[int, int, int, int]:
+    """Exact 32x32 tray pixel, matching native/src/tray.rs historically."""
+    inside = 2 <= x < 30 and 2 <= y < 30
+    corner = min(abs(x - 2), abs(29 - x)) + min(abs(y - 2), abs(29 - y))
+    rounded = inside and (
+        corner >= 5
+        or any((x - cx) ** 2 + (y - cy) ** 2 <= 36 for cx, cy in CORNERS)
+    )
+    if not rounded:
+        return TRANSPARENT
+
+    bracket = ((9 <= x <= 23) and (y in (10, 21))) or (
+        (10 <= y <= 21) and (x in (9, 23))
+    )
+    if bracket:
+        return (*WHITE, 255)
+    return (*BLUE, 255)
+
+
+def tray_pixels() -> list[tuple[int, int, int, int]]:
+    return [tray_pixel(x, y) for y in range(N) for x in range(N)]
+
+
+def sample(x: float, y: float) -> tuple[int, int, int, int]:
+    """Continuous version of tray_pixel, used for non-32px icon frames."""
+    inside = 2 <= x < 30 and 2 <= y < 30
+    corner = min(abs(x - 2), abs(29 - x)) + min(abs(y - 2), abs(29 - y))
+    rounded = inside and (
+        corner >= 5
+        or any((x - cx) ** 2 + (y - cy) ** 2 <= 36 for cx, cy in CORNERS)
+    )
+    if not rounded:
+        return TRANSPARENT
+
+    bracket = ((9 <= x <= 23) and (abs(y - 10) < 0.5 or abs(y - 21) < 0.5)) or (
+        (10 <= y <= 21) and (abs(x - 9) < 0.5 or abs(x - 23) < 0.5)
+    )
+    if bracket:
+        return (*WHITE, 255)
+    return (*BLUE, 255)
+
+
+def render(size: int, supersample: int = 6) -> bytes:
+    if size == N:
+        raw = bytearray()
+        for r, g, b, a in tray_pixels():
+            raw.extend((r, g, b, a))
+        return bytes(raw)
+
+    out = bytearray(size * size * 4)
+    scale = N / size
+    for py in range(size):
+        for px in range(size):
+            acc_r = acc_g = acc_b = acc_a = 0.0
+            for sy in range(supersample):
+                for sx in range(supersample):
+                    x = (px + (sx + 0.5) / supersample) * scale - 0.5
+                    y = (py + (sy + 0.5) / supersample) * scale - 0.5
+                    r, g, b, a = sample(x, y)
+                    af = a / 255.0
+                    acc_r += r * af
+                    acc_g += g * af
+                    acc_b += b * af
+                    acc_a += af
+            samples = supersample * supersample
+            offset = (py * size + px) * 4
+            if acc_a == 0:
+                out[offset : offset + 4] = b"\x00\x00\x00\x00"
+            else:
+                out[offset] = round(acc_r / acc_a)
+                out[offset + 1] = round(acc_g / acc_a)
+                out[offset + 2] = round(acc_b / acc_a)
+                out[offset + 3] = round(acc_a * 255 / samples)
+    return bytes(out)
+
+
+def png_chunk(kind: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(kind + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", crc)
+
+
+def png_bytes(size: int, rgba: bytes) -> bytes:
+    stride = size * 4
+    scanlines = bytearray()
+    for y in range(size):
+        scanlines.append(0)  # filter type: None
+        scanlines.extend(rgba[y * stride : (y + 1) * stride])
+    header = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    return (
+        b"\x89PNG\r\n\x1a\n"
+        + png_chunk(b"IHDR", header)
+        + png_chunk(b"IDAT", zlib.compress(bytes(scanlines), 9))
+        + png_chunk(b"IEND", b"")
+    )
+
+
+def ico_bytes(images: list[tuple[int, bytes]]) -> bytes:
+    out = bytearray(struct.pack("<HHH", 0, 1, len(images)))
+    offset = 6 + 16 * len(images)
+    entries = bytearray()
+    payload = bytearray()
+    for size, png in images:
+        dim = 0 if size == 256 else size
+        entries.extend(struct.pack("<BBBBHHII", dim, dim, 0, 0, 1, 32, len(png), offset))
+        payload.extend(png)
+        offset += len(png)
+    out.extend(entries)
+    out.extend(payload)
+    return bytes(out)
+
+
+def rust_bytes() -> bytes:
+    bgra = bytearray()
+    for r, g, b, a in tray_pixels():
+        bgra.extend((b, g, r, a))
+
+    lines = [
+        "// Generated by tools/make_app_icon.py - do not edit by hand.",
+        "pub const TRAY_ICON_SIZE: usize = 32;",
+        f"pub const TRAY_ICON_BGRA: [u8; {N * N * 4}] = [",
+    ]
+    for start in range(0, len(bgra), 16):
+        chunk = ", ".join(f"{value:3}" for value in bgra[start : start + 16])
+        lines.append(f"    {chunk},")
+    lines.append("];")
+    lines.append("")
+    return ("\n".join(lines)).encode("utf-8")
+
+
+def main() -> None:
+    images = [(size, png_bytes(size, render(size))) for size in ICO_SIZES]
+    ICO_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ICO_PATH.write_bytes(ico_bytes(images))
+    RUST_PATH.write_bytes(rust_bytes())
+    print(f"wrote {ICO_PATH.relative_to(ROOT).as_posix()}")
+    print(f"wrote {RUST_PATH.relative_to(ROOT).as_posix()}")
+
+
+if __name__ == "__main__":
+    main()
