@@ -41,6 +41,20 @@ Offset selectionToolbarOrigin(Rect area, Size view) {
   return Offset(left, top);
 }
 
+/// Moves a confirmed selection by [delta] without changing its size and
+/// without letting it leave [bounds]. Exposed for the layout regression test.
+Rect moveSelectionRect(Rect rect, Offset delta, Rect bounds) {
+  final maxLeft = bounds.right - rect.width;
+  final maxTop = bounds.bottom - rect.height;
+  final left = maxLeft >= bounds.left
+      ? (rect.left + delta.dx).clamp(bounds.left, maxLeft).toDouble()
+      : bounds.left;
+  final top = maxTop >= bounds.top
+      ? (rect.top + delta.dy).clamp(bounds.top, maxTop).toDouble()
+      : bounds.top;
+  return Rect.fromLTWH(left, top, rect.width, rect.height);
+}
+
 class SelectionScreen extends StatefulWidget {
   final ui.Image frozen;
   final ScreenInfo screen;
@@ -106,6 +120,10 @@ class _SelectionScreenState extends State<SelectionScreen> {
   double _reportedScale = 0;
   Rect? _selection; // physical screen coordinates
   Offset? _dragStart;
+  /// Set when a confirmed selection is being dragged to a new position.
+  Offset? _moveStart;
+  Rect? _moveOrigin;
+  bool _hoveringSelection = false;
   bool _confirmed = false;
   bool _busy = false;
   bool _editing = false;
@@ -194,10 +212,23 @@ class _SelectionScreenState extends State<SelectionScreen> {
   }
 
   void _onPanStart(Offset local) {
-    if (_windowMode) return;
+    if (_windowMode || _editing) return;
     _updateCursor(local);
     final p = _physical(local);
+    final current = _selection;
+    // A press inside an already confirmed selection moves the whole box
+    // instead of starting a brand-new rubber band.
+    if (_confirmed && current != null && current.contains(p)) {
+      setState(() {
+        _moveStart = p;
+        _moveOrigin = current;
+      });
+      return;
+    }
     setState(() {
+      _moveStart = null;
+      _moveOrigin = null;
+      _hoveringSelection = false;
       _dragStart = p;
       _selection = Rect.fromPoints(p, p);
       _confirmed = false;
@@ -206,22 +237,55 @@ class _SelectionScreenState extends State<SelectionScreen> {
   }
 
   void _onPanUpdate(Offset local) {
-    if (_windowMode || _dragStart == null) return;
+    if (_windowMode || _editing) return;
     _updateCursor(local);
-    setState(() => _selection = Rect.fromPoints(_dragStart!, _physical(local)));
+    final p = _physical(local);
+    final start = _moveStart;
+    final origin = _moveOrigin;
+    if (start != null && origin != null) {
+      final moved = moveSelectionRect(origin, p - start, widget.screen.rect);
+      if (moved != _selection) {
+        setState(() {
+          _selection = moved;
+          // The crop belongs to the old pixels; drop it and any annotations
+          // so copy / pin / save always use the newly positioned area.
+          _clearCrop();
+        });
+      }
+      return;
+    }
+    final dragStart = _dragStart;
+    if (dragStart == null) return;
+    setState(() => _selection = Rect.fromPoints(dragStart, p));
   }
 
   void _onPanEnd() {
     if (_windowMode) return;
+    if (_moveStart != null && _moveOrigin != null) {
+      final moved = _selection != _moveOrigin;
+      setState(() {
+        _moveStart = null;
+        _moveOrigin = null;
+        // Let auto-copy write the picture under the new position once.
+        if (moved) _autoCopyKey = null;
+      });
+      if (moved) _maybeAutoCopy();
+      return;
+    }
     final s = _selection;
     if (s == null || s.width < 6 || s.height < 6) {
       setState(() {
         _selection = null;
         _confirmed = false;
+        _dragStart = null;
+        _hoveringSelection = false;
       });
       return;
     }
-    setState(() => _confirmed = true);
+    setState(() {
+      _confirmed = true;
+      _dragStart = null;
+    });
     _maybeAutoCopy();
   }
 
@@ -240,8 +304,16 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   void _onHover(Offset local) {
     _updateCursor(local);
-    if (!_windowMode || _confirmed) return;
     final p = _physical(local);
+    final hovering = !_windowMode &&
+        !_editing &&
+        _confirmed &&
+        _selection != null &&
+        _selection!.contains(p);
+    if (hovering != _hoveringSelection) {
+      setState(() => _hoveringSelection = hovering);
+    }
+    if (!_windowMode || _confirmed) return;
     WindowEntry? found;
     for (final w in widget.windows) {
       if (w.rect.contains(p)) {
@@ -266,6 +338,9 @@ class _SelectionScreenState extends State<SelectionScreen> {
       _hovered = null;
       _confirmed = false;
       _dragStart = null;
+      _moveStart = null;
+      _moveOrigin = null;
+      _hoveringSelection = false;
       _editing = false;
       _autoCopyKey = null;
       _clearCrop();
@@ -362,6 +437,12 @@ class _SelectionScreenState extends State<SelectionScreen> {
         keyboard.isMetaPressed ||
         keyboard.isShiftPressed;
   }
+
+  /// Inside a confirmed free selection the pointer advertises that a drag
+  /// will move the box; everywhere else it stays a crosshair for drawing.
+  MouseCursor get _pointerCursor => _hoveringSelection
+      ? SystemMouseCursors.move
+      : SystemMouseCursors.basic;
 
   @override
   Widget build(BuildContext context) {
@@ -500,6 +581,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
                   // editor sits above it in the Stack and wins hit testing,
                   // and keeping the MouseRegion alive preserves hover input.
                   child: MouseRegion(
+                    cursor: _pointerCursor,
                     onHover: (e) => _onHover(e.localPosition),
                     child: GestureDetector(
                       behavior: HitTestBehavior.opaque,
@@ -510,6 +592,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
                           ? null
                           : (d) => _onPanUpdate(d.localPosition),
                       onPanEnd: _editing ? null : (_) => _onPanEnd(),
+                      onPanCancel: _editing ? null : _onPanEnd,
                       onTapDown: _editing
                           ? null
                           : (d) => _onTap(d.localPosition),
@@ -656,8 +739,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
           const SizedBox(width: 12),
           Text(
             (widget.copyClosesWindow
-                    ? 'Esc 取消 · 拖动框选 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
-                    : 'Esc 取消 · 拖动框选 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
+                    ? 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
+                    : 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
                 (widget.autoCopyToClipboard ? ' · 已自动复制' : ''),
             style: TextStyle(color: c.textMuted, fontSize: 12),
           ),
