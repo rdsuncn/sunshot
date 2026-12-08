@@ -7,6 +7,36 @@ import 'mosaic.dart';
 
 enum Tool { move, rect, line, arrow, pen, text, mosaic }
 
+/// Text annotations remember their own typography so changing the toolbar
+/// style never rewrites text that was already placed on the screenshot.
+const String defaultAnnotationFontFamily = 'Segoe UI';
+
+/// (family, short label) pairs offered by the annotation text toolbar.
+const List<MapEntry<String, String>> annotationFontFamilies = [
+  MapEntry('Segoe UI', 'Segoe UI'),
+  MapEntry('Microsoft YaHei', 'YaHei'),
+  MapEntry('SimHei', 'SimHei'),
+  MapEntry('Consolas', 'Consolas'),
+  MapEntry('Times New Roman', 'Times'),
+  MapEntry('Arial', 'Arial'),
+  MapEntry('Verdana', 'Verdana'),
+  MapEntry('Georgia', 'Georgia'),
+  MapEntry('Courier New', 'Courier'),
+  MapEntry('Impact', 'Impact'),
+];
+
+const List<double> annotationFontSizes = [
+  12,
+  16,
+  20,
+  24,
+  28,
+  32,
+  40,
+  48,
+  64,
+];
+
 /// The three downsampled copies of the frozen crop, one per [mosaicBlocks]
 /// level. A [MosaicAnnotation] only stores its rectangle and level index, so
 /// every mosaic - including the in-progress draft - is painted with a single
@@ -152,9 +182,21 @@ class TextAnnotation extends Annotation {
   final Offset position;
   final String text;
   final double fontSize;
+  final String fontFamily;
+  final FontWeight fontWeight;
+  final FontStyle fontStyle;
 
-  const TextAnnotation(super.id, super.color, super.stroke, this.position,
-      this.text, this.fontSize);
+  const TextAnnotation(
+    super.id,
+    super.color,
+    super.stroke,
+    this.position,
+    this.text,
+    this.fontSize, {
+    this.fontFamily = defaultAnnotationFontFamily,
+    this.fontWeight = FontWeight.w700,
+    this.fontStyle = FontStyle.normal,
+  });
 
   TextPainter painter() => TextPainter(
         text: TextSpan(
@@ -162,7 +204,9 @@ class TextAnnotation extends Annotation {
           style: TextStyle(
             color: color,
             fontSize: fontSize,
-            fontWeight: FontWeight.w700,
+            fontFamily: fontFamily,
+            fontWeight: fontWeight,
+            fontStyle: fontStyle,
             shadows: const [
               Shadow(color: Colors.black54, blurRadius: 3, offset: Offset(1, 1))
             ],
@@ -182,8 +226,17 @@ class TextAnnotation extends Annotation {
   }
 
   @override
-  Annotation shifted(Offset delta) =>
-      TextAnnotation(id, color, stroke, position + delta, text, fontSize);
+  Annotation shifted(Offset delta) => TextAnnotation(
+        id,
+        color,
+        stroke,
+        position + delta,
+        text,
+        fontSize,
+        fontFamily: fontFamily,
+        fontWeight: fontWeight,
+        fontStyle: fontStyle,
+      );
 }
 
 /// A rectangle of the underlying screenshot replaced by flat block-average

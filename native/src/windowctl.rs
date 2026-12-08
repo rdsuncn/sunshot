@@ -2,12 +2,11 @@ use std::sync::{Mutex, OnceLock};
 
 use windows_sys::Win32::Foundation::RECT;
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    BringWindowToTop, GetWindowLongPtrW, GetWindowRect, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SwitchToThisWindow, GWL_EXSTYLE, GWL_STYLE,
-    HWND_TOPMOST, SW_HIDE, SW_SHOW, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, WS_CAPTION,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP, WS_SYSMENU,
-    WS_THICKFRAME,
+    BringWindowToTop, GetWindowLongPtrW, GetWindowRect, SetForegroundWindow, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SwitchToThisWindow, GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW, SW_HIDE, SW_SHOW,
+    WS_CAPTION, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+    WS_SYSMENU, WS_THICKFRAME,
 };
 
 use crate::util::flutter_hwnd;
@@ -129,11 +128,8 @@ pub fn overlay_mode(on: bool, x: i32, y: i32, w: i32, h: i32) -> i32 {
         if on {
             remember_if_needed(hwnd);
             let style = GetWindowLongPtrW(hwnd, GWL_STYLE) as u32;
-            let decorations = WS_CAPTION
-                | WS_THICKFRAME
-                | WS_SYSMENU
-                | WS_MINIMIZEBOX
-                | WS_MAXIMIZEBOX;
+            let decorations =
+                WS_CAPTION | WS_THICKFRAME | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
             let frameless = (style & !decorations) | WS_POPUP;
             SetWindowLongPtrW(hwnd, GWL_STYLE, frameless as isize);
 

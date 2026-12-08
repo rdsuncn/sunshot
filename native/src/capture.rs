@@ -6,16 +6,14 @@ use windows_sys::Win32::Graphics::Dwm::{
 };
 use windows_sys::Win32::Graphics::Gdi::{
     BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject,
-    EnumDisplayMonitors, GetDC, GetDIBits, GetDeviceCaps, ReleaseDC, SelectObject,
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, DIB_RGB_COLORS, HDC, HMONITOR,
-    LOGPIXELSX, SRCCOPY,
+    EnumDisplayMonitors, GetDC, GetDIBits, GetDeviceCaps, ReleaseDC, SelectObject, BITMAPINFO,
+    BITMAPINFOHEADER, BI_RGB, CAPTUREBLT, DIB_RGB_COLORS, HDC, HMONITOR, LOGPIXELSX, SRCCOPY,
 };
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect,
-    GetWindowTextW, IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CMONITORS,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-    WS_EX_TOOLWINDOW,
+    EnumWindows, GetClassNameW, GetSystemMetrics, GetWindowLongPtrW, GetWindowRect, GetWindowTextW,
+    IsIconic, IsWindowVisible, GWL_EXSTYLE, SM_CMONITORS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW,
 };
 
 use crate::util::json_escape;
@@ -51,13 +49,7 @@ unsafe extern "system" fn monitor_proc(
     let r = &*rect;
     let mut dpi_x = 0u32;
     let mut dpi_y = 0u32;
-    let dpi = if GetDpiForMonitor(
-        hmonitor,
-        MDT_EFFECTIVE_DPI,
-        &mut dpi_x,
-        &mut dpi_y,
-    ) == 0
-    {
+    let dpi = if GetDpiForMonitor(hmonitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) == 0 {
         dpi_x
     } else {
         96
@@ -219,8 +211,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     }
 
     let mut title_buf = [0u16; 512];
-    let title_len =
-        GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
+    let title_len = GetWindowTextW(hwnd, title_buf.as_mut_ptr(), title_buf.len() as i32);
     let title = if title_len > 0 {
         String::from_utf16_lossy(&title_buf[..title_len as usize])
     } else {
@@ -231,8 +222,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
     }
 
     let mut class_buf = [0u16; 256];
-    let class_len =
-        GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
+    let class_len = GetClassNameW(hwnd, class_buf.as_mut_ptr(), class_buf.len() as i32);
     let class = if class_len > 0 {
         String::from_utf16_lossy(&class_buf[..class_len as usize])
     } else {
@@ -275,10 +265,7 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> i32 {
 pub fn enum_windows_json() -> String {
     let mut list: Vec<WindowInfo> = Vec::new();
     unsafe {
-        EnumWindows(
-            Some(enum_windows_proc),
-            &mut list as *mut _ as LPARAM,
-        );
+        EnumWindows(Some(enum_windows_proc), &mut list as *mut _ as LPARAM);
     }
     // EnumWindows returns top-most first; keep that natural z-order.
     let mut out = String::from("[");

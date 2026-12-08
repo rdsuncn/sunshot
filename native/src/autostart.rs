@@ -36,15 +36,8 @@ fn open_run(write: bool) -> Option<RunKey> {
     let desired = KEY_QUERY_VALUE | if write { KEY_SET_VALUE } else { 0 };
     let subkey = wide(RUN_SUBKEY);
     let mut handle: HKEY = 0;
-    let status = unsafe {
-        RegOpenKeyExW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            0,
-            desired,
-            &mut handle,
-        )
-    };
+    let status =
+        unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, desired, &mut handle) };
     if status == ERROR_SUCCESS {
         Some(RunKey(handle))
     } else {
@@ -110,7 +103,9 @@ pub fn set_enabled(enabled: bool, exe_path: *const c_char) -> i32 {
     if exe_path.is_null() {
         return 0;
     }
-    let raw = unsafe { CStr::from_ptr(exe_path) }.to_string_lossy().into_owned();
+    let raw = unsafe { CStr::from_ptr(exe_path) }
+        .to_string_lossy()
+        .into_owned();
     let Some(command) = command_for(&raw) else {
         return 0;
     };

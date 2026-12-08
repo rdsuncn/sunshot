@@ -27,7 +27,11 @@ import zipfile
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 RUNNER = os.path.join(ROOT, "build", "windows", "manual", "runner")
 FRESH_AOT = os.path.join(ROOT, "build", "windows", "app.so")
-STAGE_ROOT = os.path.join(ROOT, "build", "portable")
+# Allow a fresh staging root when the default one cannot be removed (for
+# example when a sandbox refuses recursive deletes). The archive layout is
+# identical; only the temporary directory changes.
+STAGE_ROOT = os.environ.get(
+    "SUNSHOT_STAGE_ROOT", os.path.join(ROOT, "build", "portable"))
 STAGE = os.path.join(STAGE_ROOT, "Sunshot")
 DIST = os.path.join(ROOT, "dist")
 

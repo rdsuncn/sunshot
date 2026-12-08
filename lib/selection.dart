@@ -123,6 +123,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
   /// Set when a confirmed selection is being dragged to a new position.
   Offset? _moveStart;
   Rect? _moveOrigin;
+  /// `onDoubleTap` carries no position, so remember it from `onDoubleTapDown`.
+  Offset? _doubleTapLocal;
   bool _hoveringSelection = false;
   bool _confirmed = false;
   bool _busy = false;
@@ -302,6 +304,17 @@ class _SelectionScreenState extends State<SelectionScreen> {
     }
   }
 
+  /// Double-clicking a confirmed selection is a second, pointer-driven entry
+  /// to the same action as the toolbar's Copy button. Presses that start a
+  /// drag are handled by the pan callbacks and never reach this recognizer.
+  void _onDoubleTap(Offset local) {
+    _updateCursor(local);
+    if (_editing || _busy || !_confirmed) return;
+    final selection = _selection;
+    if (selection == null || !selection.contains(_physical(local))) return;
+    _copy();
+  }
+
   void _onHover(Offset local) {
     _updateCursor(local);
     final p = _physical(local);
@@ -404,6 +417,7 @@ class _SelectionScreenState extends State<SelectionScreen> {
 
   void _save() => _run((image) async {
         final path = await ShotActions.save(image);
+        if (path == null) return; // user cancelled the Save As dialog
         widget.onToast('已保存：$path');
       });
 
@@ -497,6 +511,20 @@ class _SelectionScreenState extends State<SelectionScreen> {
             return KeyEventResult.handled;
           }
           if (event.logicalKey == LogicalKeyboardKey.enter && _confirmed) {
+            _copy();
+            return KeyEventResult.handled;
+          }
+          // Ctrl+C is the familiar clipboard shortcut and must do exactly what
+          // the toolbar's Copy button does. Require a confirmed selection and
+          // no other modifier, otherwise it could steal text copying inside
+          // the inline editor or a system-wide hotkey.
+          final keyboard = HardwareKeyboard.instance;
+          if (_confirmed &&
+              keyboard.isControlPressed &&
+              !keyboard.isAltPressed &&
+              !keyboard.isMetaPressed &&
+              !keyboard.isShiftPressed &&
+              event.logicalKey == LogicalKeyboardKey.keyC) {
             _copy();
             return KeyEventResult.handled;
           }
@@ -596,6 +624,16 @@ class _SelectionScreenState extends State<SelectionScreen> {
                       onTapDown: _editing
                           ? null
                           : (d) => _onTap(d.localPosition),
+                      onDoubleTapDown: _editing
+                          ? null
+                          : (d) => _doubleTapLocal = d.localPosition,
+                      onDoubleTap: _editing
+                          ? null
+                          : () {
+                              final local = _doubleTapLocal;
+                              _doubleTapLocal = null;
+                              if (local != null) _onDoubleTap(local);
+                            },
                       onSecondaryTapDown:
                           _editing ? null : (_) => widget.onClose(),
                       child: CustomPaint(
@@ -739,8 +777,8 @@ class _SelectionScreenState extends State<SelectionScreen> {
           const SizedBox(width: 12),
           Text(
             (widget.copyClosesWindow
-                    ? 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · Enter / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
-                    : 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · Enter / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
+                    ? 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · 双击选区 / Enter / Ctrl+C / C 复制并关闭 · A 标注 · P 置顶 · S 保存 · R 重选'
+                    : 'Esc 取消 · 拖动框选 · 框选后拖动选区可移动 · 双击选区 / Enter / Ctrl+C / C 复制 · A 标注 · P 置顶 · S 保存 · R 重选') +
                 (widget.autoCopyToClipboard ? ' · 已自动复制' : ''),
             style: TextStyle(color: c.textMuted, fontSize: 12),
           ),

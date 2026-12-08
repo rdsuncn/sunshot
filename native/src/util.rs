@@ -1,7 +1,5 @@
 use windows_sys::Win32::Foundation::HWND;
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    FindWindowExW, GetWindowThreadProcessId,
-};
+use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
 
 /// UTF-8 -> NUL terminated UTF-16, for Win32 W APIs.
 pub fn wide(text: &str) -> Vec<u16> {
@@ -45,9 +43,7 @@ pub fn flutter_hwnd() -> HWND {
     let me = std::process::id();
     let mut after: HWND = 0;
     loop {
-        let found = unsafe {
-            FindWindowExW(0, after, class.as_ptr(), title.as_ptr())
-        };
+        let found = unsafe { FindWindowExW(0, after, class.as_ptr(), title.as_ptr()) };
         if found == 0 {
             return 0;
         }

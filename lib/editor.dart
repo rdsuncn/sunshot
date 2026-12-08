@@ -20,6 +20,9 @@ const List<Color> _palette = [
   Color(0xFF111827),
 ];
 
+/// Short labels used by the text-colour popup menu.
+const List<String> _paletteNames = ['红色', '蓝色', '绿色', '黄色', '白色', '黑色'];
+
 /// Fixed chrome size of the inline annotation toolbar. Exposed so the layout
 /// regression test does not have to duplicate the magic numbers.
 const Size annotationToolbarSize = Size(730, 92);
@@ -109,7 +112,13 @@ class InlineEditorState extends State<InlineEditor> {
   Tool _tool = Tool.rect;
   Color _color = _palette[0];
   double _stroke = 4;
-  final double _fontSize = 28;
+  double _fontSize = 28;
+  String _fontFamily = defaultAnnotationFontFamily;
+  bool _bold = true;
+  bool _italic = false;
+  /// Text ink is independent from the brush colour: picking a text colour
+  /// must not silently change the colour of existing pen/rect annotations.
+  Color _textColor = _palette[0];
   /// Index into [mosaicBlocks]; 1 == 16px cells.
   int _mosaicLevel = 1;
   MosaicSource? _mosaics;
@@ -145,6 +154,11 @@ class InlineEditorState extends State<InlineEditor> {
   int get mosaicLevel => _mosaicLevel;
   MosaicSource? get mosaicSource => _mosaics;
   List<Annotation> get annotations => List<Annotation>.unmodifiable(_annos);
+  double get fontSize => _fontSize;
+  String get fontFamily => _fontFamily;
+  bool get bold => _bold;
+  bool get italic => _italic;
+  Color get textColor => _textColor;
 
   Offset _toImage(Offset local) => Offset(local.dx / _scale, local.dy / _scale);
 
@@ -401,7 +415,16 @@ class InlineEditorState extends State<InlineEditor> {
     if (text.isNotEmpty) {
       _pushUndo();
       _annos.add(TextAnnotation(
-          nextAnnotationId(), _color, 1, anchor, text, _fontSize));
+        nextAnnotationId(),
+        _textColor,
+        1,
+        anchor,
+        text,
+        _fontSize,
+        fontFamily: _fontFamily,
+        fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+        fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+      ));
     }
     _textAnchor = null;
     _textController.clear();
@@ -452,6 +475,7 @@ class InlineEditorState extends State<InlineEditor> {
 
   void _save() => _run((image) async {
         final path = await ShotActions.save(image);
+        if (path == null) return; // user cancelled the Save As dialog
         widget.onToast('已保存：$path');
       });
 
@@ -554,7 +578,7 @@ class InlineEditorState extends State<InlineEditor> {
             borderRadius: BorderRadius.circular(4),
           ),
           child: Text(
-            '标注中 · 拖动绘制 · Esc 完成并返回选区',
+            '标注中 · 拖动绘制 · 完成即复制 · Esc 返回选区',
             style: TextStyle(
                 color: c.onAccent, fontSize: 11, fontWeight: FontWeight.w600),
           ),
@@ -597,7 +621,16 @@ class InlineEditorState extends State<InlineEditor> {
                   focusNode: _textFocus,
                   maxLines: 1,
                   cursorColor: c.accent,
-                  style: TextStyle(color: c.text, fontSize: 12),
+                  // Live preview of the settings that will be burned into
+                  // the screenshot. Cap the on-screen size so a 64px stroke
+                  // does not blow up the 90px input bubble.
+                  style: TextStyle(
+                    color: _textColor,
+                    fontSize: _fontSize.clamp(11.0, 22.0),
+                    fontFamily: _fontFamily,
+                    fontWeight: _bold ? FontWeight.w700 : FontWeight.w400,
+                    fontStyle: _italic ? FontStyle.italic : FontStyle.normal,
+                  ),
                   decoration: InputDecoration(
                     hintText: '输入文字后回车',
                     hintStyle:
@@ -689,27 +722,32 @@ class InlineEditorState extends State<InlineEditor> {
                     const SizedBox(width: 8),
                     VerticalDivider(color: c.borderSubtle, width: 1),
                     const SizedBox(width: 8),
-                    // `ink` is a drawing colour, `c` is the UI chrome palette.
-                    ..._palette.map((ink) => Padding(
-                          padding: const EdgeInsets.only(right: 5),
-                          child: GestureDetector(
-                            onTap: () => setState(() => _color = ink),
-                            child: Container(
-                              width: 20,
-                              height: 20,
-                              decoration: BoxDecoration(
-                                color: ink,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: _color == ink ? c.accent : c.border,
-                                  width: _color == ink ? 2.5 : 1,
+                    // Text gets its own typography controls in the same slot
+                    // the ink palette / stroke slider occupy for drawing.
+                    if (_tool == Tool.text) _textStyleControls(c),
+                    if (_tool != Tool.text) ...[
+                      // `ink` is a drawing colour, `c` is the UI chrome palette.
+                      ..._palette.map((ink) => Padding(
+                            padding: const EdgeInsets.only(right: 5),
+                            child: GestureDetector(
+                              onTap: () => setState(() => _color = ink),
+                              child: Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: ink,
+                                  shape: BoxShape.circle,
+                                  border: Border.all(
+                                    color: _color == ink ? c.accent : c.border,
+                                    width: _color == ink ? 2.5 : 1,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                        )),
-                    const SizedBox(width: 4),
-                    _sizeControl(c),
+                          )),
+                      const SizedBox(width: 4),
+                      _sizeControl(c),
+                    ],
                     _iconButton(Icons.undo, '撤销 (Ctrl+Z)', undo, c),
                     _iconButton(Icons.redo, '重做 (Ctrl+Y)', redo, c),
                     _iconButton(Icons.delete_outline, '删除选中 (Del)',
@@ -726,16 +764,20 @@ class InlineEditorState extends State<InlineEditor> {
                     Text(
                       _tool == Tool.mosaic
                           ? '马赛克 · 块 ${mosaicBlocks[_mosaicLevel]}px · '
-                              '拖动打码 · M 切换 · Esc 完成并返回选区'
-                          : '就地标注 · Esc 完成并返回选区 · Del 删除选中',
+                              '拖动打码 · M 切换 · 完成即复制 · Esc 返回选区'
+                          : _tool == Tool.text
+                              ? '文字 · 字体 / 字号 / 粗斜体 / 颜色 · '
+                                  '点击画面输入 · 完成即复制 · Esc 返回选区'
+                              : '就地标注 · 完成即复制 · Esc 返回选区 · Del 删除选中',
                       style: TextStyle(color: c.textFaint, fontSize: 10.5),
                     ),
                     const Spacer(),
-                    _action(Icons.copy, '复制', _copy, c),
                     _action(Icons.push_pin_outlined, '置顶', _pin, c),
                     _action(Icons.save_outlined, '保存', _save, c),
-                    _action(Icons.check, '完成', () => _finish(), c,
-                        filled: true),
+                    // "Done" is the single primary copy action. The old
+                    // separate Copy button was removed; Esc still finishes
+                    // back to the selection toolbar via [finish].
+                    _action(Icons.check, '完成', _copy, c, filled: true),
                     _action(Icons.arrow_back, '返回', widget.onExit, c),
                     _action(Icons.close, '关闭', widget.onClose, c),
                   ],
@@ -747,6 +789,117 @@ class InlineEditorState extends State<InlineEditor> {
       ),
     );
   }
+
+  /// Compact typography strip shown while the text tool is active. It reuses
+  /// the palette/slider slot so the 730x92 chrome - and therefore the toolbar
+  /// placement rules - stay exactly the same as for the drawing tools.
+  Widget _textStyleControls(OverlayColors c) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _fontFamilyControl(c),
+          const SizedBox(width: 4),
+          _fontSizeControl(c),
+          const SizedBox(width: 2),
+          _styleToggle(Icons.format_bold, '粗体', _bold, c,
+              () => setState(() => _bold = !_bold)),
+          const SizedBox(width: 2),
+          _styleToggle(Icons.format_italic, '斜体', _italic, c,
+              () => setState(() => _italic = !_italic)),
+          const SizedBox(width: 2),
+          _fontColorControl(c),
+        ],
+      );
+
+  Widget _fontFamilyControl(OverlayColors c) => SizedBox(
+        width: 76,
+        height: 32,
+        child: DropdownButton<String>(
+          value: _fontFamily,
+          isDense: true,
+          iconSize: 13,
+          underline: const SizedBox(),
+          dropdownColor: c.surfaceStrong,
+          style: TextStyle(color: c.text, fontSize: 10.5),
+          items: annotationFontFamilies
+              .map((font) => DropdownMenuItem<String>(
+                    value: font.key,
+                    child: Text(font.value,
+                        style: TextStyle(color: c.text, fontSize: 10.5)),
+                  ))
+              .toList(),
+          onChanged: (v) {
+            if (v != null) setState(() => _fontFamily = v);
+          },
+        ),
+      );
+
+  Widget _fontSizeControl(OverlayColors c) => SizedBox(
+        width: 58,
+        height: 32,
+        child: DropdownButton<double>(
+          value: _fontSize,
+          isDense: true,
+          iconSize: 13,
+          underline: const SizedBox(),
+          dropdownColor: c.surfaceStrong,
+          style: TextStyle(color: c.text, fontSize: 10.5),
+          items: annotationFontSizes
+              .map((size) => DropdownMenuItem<double>(
+                    value: size,
+                    child: Text('${size.toInt()} px',
+                        style: TextStyle(color: c.text, fontSize: 10.5)),
+                  ))
+              .toList(),
+          onChanged: (v) {
+            if (v != null) setState(() => _fontSize = v);
+          },
+        ),
+      );
+
+  Widget _styleToggle(IconData icon, String tooltip, bool active,
+          OverlayColors c, VoidCallback onTap) =>
+      SizedBox(
+        width: 26,
+        height: 30,
+        child: IconButton(
+          padding: EdgeInsets.zero,
+          tooltip: tooltip,
+          onPressed: onTap,
+          icon: Icon(icon, size: 16, color: active ? c.accent : c.textMuted),
+        ),
+      );
+
+  Widget _fontColorControl(OverlayColors c) => PopupMenuButton<Color>(
+        tooltip: '文字颜色',
+        color: c.surfaceStrong,
+        padding: EdgeInsets.zero,
+        constraints: const BoxConstraints(minWidth: 0),
+        icon: Icon(Icons.palette, size: 17, color: _textColor),
+        onSelected: (ink) => setState(() => _textColor = ink),
+        itemBuilder: (_) => [
+          for (var i = 0; i < _palette.length; i++)
+            PopupMenuItem<Color>(
+              value: _palette[i],
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: _palette[i],
+                      shape: BoxShape.circle,
+                      border: Border.all(color: c.border),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(_paletteNames[i],
+                      style: TextStyle(color: c.text, fontSize: 11)),
+                ],
+              ),
+            ),
+        ],
+      );
 
   /// The single slider controls brush thickness for ink tools and cell size
   /// for the mosaic tool. Three discrete levels keep every previously drawn

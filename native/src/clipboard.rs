@@ -23,8 +23,8 @@ use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateDIBitmap, DeleteObject, GetDC, ReleaseDC, BI_RGB, BITMAPINFO, BITMAPINFOHEADER,
-    CBM_INIT, DIB_RGB_COLORS,
+    CreateDIBitmap, DeleteObject, GetDC, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, CBM_INIT,
+    DIB_RGB_COLORS,
 };
 use windows_sys::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
@@ -84,7 +84,7 @@ fn dib_header(w: i32, h: i32, ppm: i32) -> [u8; 40] {
     put_i32(&mut b, 8, h);
     put_u16(&mut b, 12, 1); // biPlanes
     put_u16(&mut b, 14, 32); // biBitCount
-    // 16: biCompression = BI_RGB(0); 20: biSizeImage = 0
+                             // 16: biCompression = BI_RGB(0); 20: biSizeImage = 0
     put_i32(&mut b, 24, ppm);
     put_i32(&mut b, 28, ppm);
     // 32: biClrUsed = 0; 36: biClrImportant = 0
@@ -104,7 +104,7 @@ fn dib5_header(w: i32, h: i32, ppm: i32) -> [u8; 124] {
     put_i32(&mut b, 24, ppm);
     put_i32(&mut b, 28, ppm);
     put_u32(&mut b, 56, LCS_SRGB); // bV5CSType
-    // 60..96: endpoints (zeroed, ignored for sRGB); 96..108: gamma (zeroed)
+                                   // 60..96: endpoints (zeroed, ignored for sRGB); 96..108: gamma (zeroed)
     put_u32(&mut b, 108, LCS_GM_IMAGES); // bV5Intent
     b
 }

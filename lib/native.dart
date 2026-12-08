@@ -54,6 +54,8 @@ typedef _SetHotkeysN = Int32 Function(
 typedef _NotifyN = Int32 Function(Pointer<Uint8>);
 typedef _SetTitlebarN = Int32 Function(Int32);
 typedef _SetAutostartN = Int32 Function(Int32, Pointer<Uint8>);
+typedef _SaveDialogN = Pointer<Uint8> Function(
+    Pointer<Uint8>, Pointer<Uint8>);
 
 // Dart-facing signatures.
 typedef _InitD = int Function();
@@ -77,6 +79,8 @@ typedef _SetHotkeysD = int Function(
 typedef _NotifyD = int Function(Pointer<Uint8>);
 typedef _SetTitlebarD = int Function(int);
 typedef _SetAutostartD = int Function(int, Pointer<Uint8>);
+typedef _SaveDialogD = Pointer<Uint8> Function(
+    Pointer<Uint8>, Pointer<Uint8>);
 
 class NativeApi {
   NativeApi._();
@@ -112,6 +116,9 @@ class NativeApi {
   static late final _SimpleD _applyDisplayChange;
   static late final _SimpleD _autostartEnabled;
   static late final _SetAutostartD _setAutostart;
+  static late final _SaveDialogD _saveDialog;
+  static bool _saveDialogAvailable = false;
+  static bool get saveDialogAvailable => _saveDialogAvailable;
 
   static bool _ready = false;
   static bool get ready => _ready;
@@ -199,6 +206,16 @@ class NativeApi {
       _autostartEnabled = () => -1;
       _setAutostart = (int enabled, Pointer<Uint8> path) => 0;
     }
+    try {
+      _saveDialog = _lib.lookupFunction<_SaveDialogN, _SaveDialogD>(
+          'sunshot_save_dialog');
+      _saveDialogAvailable = true;
+    } catch (_) {
+      // An older DLL has no save dialog: callers fall back to the previous
+      // silent Pictures\Sunshot export instead of crashing.
+      _saveDialog = (_, __) => nullptr;
+      _saveDialogAvailable = false;
+    }
     _init();
     _ready = true;
     return true;
@@ -215,6 +232,24 @@ class NativeApi {
     final text = utf8.decode(bytes, allowMalformed: true);
     _freeString(ptr);
     return text;
+  }
+
+  /// Opens the Windows "Save As" dialog. Returns the full path or `null`
+  /// when the user cancels (or the loaded DLL is too old).
+  static String? pickSavePath({
+    String initialDirectory = '',
+    String defaultName = '',
+  }) {
+    if (!_ready || !_saveDialogAvailable) return null;
+    final dir = initialDirectory.toNativeUtf8();
+    final name = defaultName.toNativeUtf8();
+    try {
+      return _takeString(
+          _saveDialog(dir.cast<Uint8>(), name.cast<Uint8>()));
+    } finally {
+      malloc.free(dir);
+      malloc.free(name);
+    }
   }
 
   /// Pops one native event (JSON) or null.

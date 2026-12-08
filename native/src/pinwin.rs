@@ -10,9 +10,8 @@ use std::sync::{Mutex, Once, OnceLock};
 
 use windows_sys::Win32::Foundation::{POINT, RECT, SIZE};
 use windows_sys::Win32::Graphics::Gdi::{
-    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC,
-    SelectObject, AC_SRC_ALPHA, AC_SRC_OVER, BI_RGB, BITMAPINFO, BITMAPINFOHEADER,
-    BLENDFUNCTION, DIB_RGB_COLORS,
+    CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
+    AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION, DIB_RGB_COLORS,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, VK_ESCAPE};
@@ -20,15 +19,14 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BringWindowToTop, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
     DestroyWindow, GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowLongPtrW,
     GetWindowRect, LoadCursorW, PostMessageW, RegisterClassExW, SetForegroundWindow,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, UpdateLayeredWindow,
-    CS_HREDRAW, CS_VREDRAW, GWL_EXSTYLE, GWLP_USERDATA, HTCLIENT,
-    IDC_ARROW, MF_SEPARATOR, MF_STRING, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
-    ULW_ALPHA, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_KEYDOWN, WM_LBUTTONDBLCLK,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST, WM_NULL,
-    WM_RBUTTONUP, WM_WINDOWPOSCHANGED, WNDCLASSEXW, WINDOWPOS, WS_EX_LAYERED,
-    WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, UpdateLayeredWindow, CS_HREDRAW,
+    CS_VREDRAW, GWLP_USERDATA, GWL_EXSTYLE, HTCLIENT, IDC_ARROW, MF_SEPARATOR, MF_STRING,
+    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SWP_NOACTIVATE,
+    SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, TPM_NONOTIFY, TPM_RETURNCMD,
+    TPM_RIGHTBUTTON, ULW_ALPHA, WINDOWPOS, WM_CAPTURECHANGED, WM_COMMAND, WM_DESTROY, WM_KEYDOWN,
+    WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCHITTEST,
+    WM_NULL, WM_RBUTTONUP, WM_WINDOWPOSCHANGED, WNDCLASSEXW, WS_EX_LAYERED, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_POPUP,
 };
 
 use crate::util::wide;
@@ -118,14 +116,7 @@ fn enqueue(cmd: PinCommand) {
     }
 }
 
-pub fn request_create(
-    rgba: Vec<u8>,
-    w: i32,
-    h: i32,
-    x: i32,
-    y: i32,
-    content_scale: f64,
-) -> i32 {
+pub fn request_create(rgba: Vec<u8>, w: i32, h: i32, x: i32, y: i32, content_scale: f64) -> i32 {
     let id = NEXT_ID.fetch_add(1, Ordering::Relaxed);
     enqueue(PinCommand::Create {
         id,
@@ -409,14 +400,7 @@ unsafe fn render(pin: &mut PinWindow) {
         biClrImportant: 0,
     };
     let mut bits: *mut c_void = std::ptr::null_mut();
-    let bitmap = CreateDIBSection(
-        mem_dc,
-        &bmi,
-        DIB_RGB_COLORS,
-        &mut bits,
-        0,
-        0,
-    );
+    let bitmap = CreateDIBSection(mem_dc, &bmi, DIB_RGB_COLORS, &mut bits, 0, 0);
     if bitmap == 0 || bits.is_null() {
         if bitmap != 0 {
             DeleteObject(bitmap);
@@ -463,15 +447,7 @@ unsafe fn render(pin: &mut PinWindow) {
     } else {
         HWND_NOTOPMOST
     };
-    SetWindowPos(
-        pin.hwnd,
-        after,
-        0,
-        0,
-        nw,
-        nh,
-        SWP_NOMOVE | SWP_NOACTIVATE,
-    );
+    SetWindowPos(pin.hwnd, after, 0, 0, nw, nh, SWP_NOMOVE | SWP_NOACTIVATE);
 
     SelectObject(mem_dc, old);
     DeleteObject(bitmap);
@@ -597,7 +573,11 @@ fn copy_one(id: i32) {
         .get(&id)
         .map(|p| (p.rgba.clone(), p.w, p.h, p.content_scale));
     if let Some((buf, w, h, cs)) = data {
-        let cs = if cs.is_finite() && cs > 1.0 { cs.min(8.0) } else { 1.0 };
+        let cs = if cs.is_finite() && cs > 1.0 {
+            cs.min(8.0)
+        } else {
+            1.0
+        };
         if clipboard::full_resolution() {
             clipboard::copy_image(&buf, w, h, None, cs);
         } else if cs > 1.01 {
@@ -623,7 +603,15 @@ fn toggle_top(id: i32) {
         };
         drop(map);
         unsafe {
-            SetWindowPos(hwnd, after, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            SetWindowPos(
+                hwnd,
+                after,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
     }
 }
@@ -708,12 +696,7 @@ fn show_context_menu(hwnd: isize, id: i32) {
     }
 }
 
-unsafe extern "system" fn pin_proc(
-    hwnd: isize,
-    msg: u32,
-    wparam: usize,
-    lparam: isize,
-) -> isize {
+unsafe extern "system" fn pin_proc(hwnd: isize, msg: u32, wparam: usize, lparam: isize) -> isize {
     let id = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as i32;
     match msg {
         // A layered window normally hit-tests per-pixel alpha, which would let

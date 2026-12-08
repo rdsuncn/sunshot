@@ -195,11 +195,22 @@ class _SunshotAppState extends State<SunshotApp>
   /// shared clipboard quality flag used by `ShotActions`).
   void _applyNativeSettings() {
     ShotActions.clipboardFullResolution = _settings.clipboardFullResolution;
+    ShotActions.lastSaveDirectory = _settings.lastSaveDirectory;
+    ShotActions.onSaveDirectoryChanged = _rememberSaveDirectory;
     if (!_nativeReady) return;
     native.NativeApi.setClipboardFullResolution(
         _settings.clipboardFullResolution);
     native.NativeApi.setHotkeys(_settings.hotkeys,
         printScreen: _settings.printScreenHotkey);
+  }
+
+  /// The Save As dialog reports the folder it last used; persist it so the
+  /// next save (even after a restart) opens in the same place.
+  void _rememberSaveDirectory(String directory) {
+    final next = _settings.copyWith(lastSaveDirectory: directory);
+    _settings = next;
+    next.save();
+    if (mounted) setState(() {});
   }
 
   bool get _canAutoHide =>
@@ -371,8 +382,9 @@ class _SunshotAppState extends State<SunshotApp>
       return;
     }
     try {
-      await ShotActions.saveBytes(bytes);
-      _toastMessage('置顶图片已保存到 图片/Sunshot');
+      final path = await ShotActions.saveBytes(bytes);
+      if (path == null) return; // user cancelled the Save As dialog
+      _toastMessage('已保存：$path');
     } catch (e) {
       _toastMessage('保存失败：$e');
     }

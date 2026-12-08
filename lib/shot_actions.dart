@@ -145,30 +145,57 @@ class ShotActions {
     return (id: id, png: pngBytes);
   }
 
-  static Future<String> save(ui.Image image) async {
-    final out = await _outputImage(image);
-    final bytes = await png(out);
+  /// Directory shown when the native Save As dialog opens. Persisted through
+  /// [onSaveDirectoryChanged] by the app shell.
+  static String? lastSaveDirectory;
+  static void Function(String directory)? onSaveDirectoryChanged;
+
+  static String get defaultSaveDirectory {
     final root = Platform.environment['USERPROFILE'] ?? Directory.current.path;
-    final dir = Directory('$root/Pictures/Sunshot');
-    await dir.create(recursive: true);
-    final now = DateTime.now();
-    String two(int n) => n.toString().padLeft(2, '0');
-    final stamp =
-        '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    final file = File('${dir.path}/Sunshot_$stamp.png');
-    await file.writeAsBytes(bytes, flush: true);
-    return file.path;
+    return '$root${Platform.pathSeparator}Pictures${Platform.pathSeparator}Sunshot';
   }
 
-  static Future<void> saveBytes(Uint8List bytes, {String? name}) async {
-    final root = Platform.environment['USERPROFILE'] ?? Directory.current.path;
-    final dir = Directory('$root/Pictures/Sunshot');
-    await dir.create(recursive: true);
+  static String _stamp() {
     final now = DateTime.now();
     String two(int n) => n.toString().padLeft(2, '0');
-    final stamp =
-        '${now.year}${two(now.month)}${two(now.day)}_${two(now.hour)}${two(now.minute)}${two(now.second)}';
-    final file = File('${dir.path}/${name ?? 'Sunshot_$stamp.png'}');
+    return '${now.year}${two(now.month)}${two(now.day)}_'
+        '${two(now.hour)}${two(now.minute)}${two(now.second)}';
+  }
+
+  static void _rememberSaveDirectory(String path) {
+    final dir = File(path).parent.path;
+    if (dir.isEmpty || dir == lastSaveDirectory) return;
+    lastSaveDirectory = dir;
+    onSaveDirectoryChanged?.call(dir);
+  }
+
+  static Future<String?> save(ui.Image image) async {
+    final out = await _outputImage(image);
+    return saveBytes(await png(out));
+  }
+
+  /// Writes [bytes] to the path chosen in a Windows Save As dialog.
+  /// Returns `null` when the user cancels. When the loaded native DLL is too
+  /// old to expose the dialog, falls back to the legacy auto-named export.
+  static Future<String?> saveBytes(Uint8List bytes, {String? name}) async {
+    final suggested = name ?? 'Sunshot_${_stamp()}.png';
+    final String path;
+    if (native.NativeApi.saveDialogAvailable) {
+      final picked = native.NativeApi.pickSavePath(
+        initialDirectory: lastSaveDirectory ?? defaultSaveDirectory,
+        defaultName: suggested,
+      );
+      if (picked == null) return null;
+      path = picked;
+    } else {
+      final dir = Directory(lastSaveDirectory ?? defaultSaveDirectory);
+      await dir.create(recursive: true);
+      path = '${dir.path}${Platform.pathSeparator}$suggested';
+    }
+    final file = File(path);
+    await file.parent.create(recursive: true);
     await file.writeAsBytes(bytes, flush: true);
+    _rememberSaveDirectory(file.path);
+    return file.path;
   }
 }

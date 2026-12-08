@@ -9,6 +9,7 @@ mod capture;
 mod clipboard;
 mod hotkeys;
 mod pinwin;
+mod save_dialog;
 mod system;
 mod tray;
 mod tray_icon;
@@ -75,6 +76,46 @@ pub extern "C" fn sunshot_free_string(ptr: *mut c_char) {
         unsafe {
             drop(CString::from_raw(ptr));
         }
+    }
+}
+
+/// Opens the Windows "Save As" dialog. `initial_dir` / `default_name` are
+/// UTF-8. Returns a newly allocated UTF-8 path that must be freed with
+/// `sunshot_free_string`, or NULL when the user cancels.
+#[no_mangle]
+pub extern "C" fn sunshot_save_dialog(
+    initial_dir: *const c_char,
+    default_name: *const c_char,
+) -> *mut c_char {
+    let dir = if initial_dir.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(initial_dir) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    let name = if default_name.is_null() {
+        String::new()
+    } else {
+        unsafe { CStr::from_ptr(default_name) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    // GetSaveFileNameW relies on COM. The Dart UI thread never initialises
+    // it, so do it here and only uninitialise when we were the one that
+    // succeeded (RPC_E_CHANGED_MODE means another apartment owns this thread).
+    use windows_sys::Win32::System::Com::{
+        CoInitializeEx, CoUninitialize, COINIT_APARTMENTTHREADED,
+    };
+    let hr = unsafe { CoInitializeEx(std::ptr::null(), COINIT_APARTMENTTHREADED) };
+    let owns_apartment = hr >= 0;
+    let result = save_dialog::pick(&dir, &name);
+    if owns_apartment {
+        unsafe { CoUninitialize() };
+    }
+    match result {
+        Some(path) => into_cstring(path),
+        None => std::ptr::null_mut(),
     }
 }
 
@@ -166,7 +207,11 @@ pub extern "C" fn sunshot_free_image(ptr: *mut RawImage) {
     unsafe {
         let boxed = Box::from_raw(ptr);
         if !boxed.data.is_null() {
-            drop(Vec::from_raw_parts(boxed.data, boxed.len as usize, boxed.len as usize));
+            drop(Vec::from_raw_parts(
+                boxed.data,
+                boxed.len as usize,
+                boxed.len as usize,
+            ));
         }
     }
 }
@@ -175,12 +220,7 @@ pub extern "C" fn sunshot_free_image(ptr: *mut RawImage) {
 /// Kept for callers that only have raw pixels; new code uses
 /// `sunshot_copy_image`, which also publishes a lossless PNG and DPI metadata.
 #[no_mangle]
-pub extern "C" fn sunshot_copy_rgba(
-    data: *const u8,
-    len: u64,
-    width: i32,
-    height: i32,
-) -> i32 {
+pub extern "C" fn sunshot_copy_rgba(data: *const u8, len: u64, width: i32, height: i32) -> i32 {
     if data.is_null() || width <= 0 || height <= 0 {
         return 0;
     }
@@ -332,7 +372,9 @@ fn parse_hotkey_labels(ptr: *const c_char) -> [String; 3] {
     let raw = if ptr.is_null() {
         String::new()
     } else {
-        unsafe { CStr::from_ptr(ptr) }.to_string_lossy().into_owned()
+        unsafe { CStr::from_ptr(ptr) }
+            .to_string_lossy()
+            .into_owned()
     };
     let mut parts = raw.split('\t');
     std::array::from_fn(|_| parts.next().unwrap_or("").trim().to_string())
@@ -388,6 +430,8 @@ pub extern "C" fn sunshot_notify(text: *const c_char) -> i32 {
     if text.is_null() {
         return 0;
     }
-    let message = unsafe { CStr::from_ptr(text) }.to_string_lossy().into_owned();
+    let message = unsafe { CStr::from_ptr(text) }
+        .to_string_lossy()
+        .into_owned();
     tray::show_balloon("Sunshot", &message)
 }

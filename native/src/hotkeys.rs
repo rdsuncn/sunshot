@@ -12,9 +12,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, UnregisterHotKey, MOD_NOREPEAT,
 };
 
+use crate::push_event;
 use crate::tray;
 use crate::util::json_escape;
-use crate::push_event;
 
 /// Custom message posted to the tray window to trigger re-registration.
 pub const APPLY_MESSAGE: u32 = 0x8000 + 2;

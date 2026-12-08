@@ -12,25 +12,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::Instant;
 
-use windows_sys::Win32::Graphics::Dwm::{
-    DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE,
-};
+use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_USE_IMMERSIVE_DARK_MODE};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::System::Registry::{
-    RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD,
-};
+use windows_sys::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, LoadCursorW, RegisterClassExW, ShowWindow,
-    WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_SETTINGCHANGE,
-    WM_THEMECHANGED, CS_HREDRAW, IDC_ARROW, SW_HIDE, WNDCLASSEXW, WS_EX_TOOLWINDOW,
-    WS_POPUP,
+    CreateWindowExW, DefWindowProcW, LoadCursorW, RegisterClassExW, ShowWindow, CS_HREDRAW,
+    IDC_ARROW, SW_HIDE, WM_DESTROY, WM_DEVICECHANGE, WM_DISPLAYCHANGE, WM_DPICHANGED,
+    WM_SETTINGCHANGE, WM_THEMECHANGED, WNDCLASSEXW, WS_EX_TOOLWINDOW, WS_POPUP,
 };
 
 use crate::push_event;
 use crate::util::{flutter_hwnd, wide};
 
-const REG_SUBKEY: &str =
-    "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
+const REG_SUBKEY: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
 const REG_VALUE: &str = "AppsUseLightTheme";
 const WM_DWMCOLORIZATIONCOLORCHANGED: u32 = 0x0320;
 
@@ -71,7 +65,11 @@ pub fn system_theme() -> i32 {
     if status != 0 {
         return -1;
     }
-    if data == 0 { 0 } else { 1 }
+    if data == 0 {
+        0
+    } else {
+        1
+    }
 }
 
 /// Applies the immersive dark/light title bar. Attribute 20 is the documented
@@ -109,9 +107,7 @@ unsafe extern "system" fn watcher_proc(
         WM_DISPLAYCHANGE | WM_DPICHANGED | WM_DEVICECHANGE => emit_system(),
         // "ImmersiveColorSet" (light/dark), "WindowMetrics" (DPI), accent
         // colour and high-contrast changes all arrive here.
-        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => {
-            emit_system()
-        }
+        WM_SETTINGCHANGE | WM_THEMECHANGED | WM_DWMCOLORIZATIONCOLORCHANGED => emit_system(),
         WM_DESTROY => return 0,
         _ => {}
     }

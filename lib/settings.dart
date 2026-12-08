@@ -50,6 +50,9 @@ class AppSettings {
   bool launchAtStartup;
   AppThemeMode themeMode;
   List<HotkeyBinding> hotkeys;
+  /// Folder last used in the Windows "Save As" dialog. Null means the first
+  /// save starts in Pictures\Sunshot.
+  String? lastSaveDirectory;
 
   AppSettings({
     required this.copyClosesWindow,
@@ -61,6 +64,7 @@ class AppSettings {
     required this.launchAtStartup,
     required this.themeMode,
     required this.hotkeys,
+    this.lastSaveDirectory,
   });
 
   factory AppSettings.defaults() => AppSettings(
@@ -85,6 +89,7 @@ class AppSettings {
     bool? launchAtStartup,
     AppThemeMode? themeMode,
     List<HotkeyBinding>? hotkeys,
+    String? lastSaveDirectory,
   }) =>
       AppSettings(
         copyClosesWindow: copyClosesWindow ?? this.copyClosesWindow,
@@ -100,6 +105,7 @@ class AppSettings {
         hotkeys: hotkeys == null
             ? List<HotkeyBinding>.of(this.hotkeys)
             : List<HotkeyBinding>.of(hotkeys),
+        lastSaveDirectory: lastSaveDirectory ?? this.lastSaveDirectory,
       );
 
   Map<String, dynamic> toJson() => <String, dynamic>{
@@ -112,6 +118,7 @@ class AppSettings {
         'launchAtStartup': launchAtStartup,
         'themeMode': themeMode.storageName,
         'hotkeys': hotkeys.map((h) => h.toJson()).toList(),
+        'lastSaveDirectory': lastSaveDirectory,
       };
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
@@ -141,6 +148,9 @@ class AppSettings {
       launchAtStartup: flag('launchAtStartup', false),
       themeMode: AppThemeMode.parse(json['themeMode']),
       hotkeys: parsed,
+      lastSaveDirectory: json['lastSaveDirectory'] is String
+          ? json['lastSaveDirectory'] as String
+          : null,
     );
   }
 
